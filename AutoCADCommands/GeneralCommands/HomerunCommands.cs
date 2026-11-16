@@ -14,18 +14,13 @@ namespace ElectricalCommands
     private const string HomerunTextStyleFont = "ARIALN.TTF";
     private const double QuarterScaleSymbolSize = 4.5;
     private const double QuarterScalePaperInchesPerFoot = 0.25;
-
-    [CommandMethod("DRAFTPALETTE", CommandFlags.Modal)]
-    [CommandMethod("EDP", CommandFlags.Modal)]
     [CommandMethod("HRSETTINGS", CommandFlags.Modal)]
-    [CommandMethod("HRS", CommandFlags.Modal)]
     public void ShowDraftingPaletteCommand()
     {
       DraftingPalette.Show();
     }
 
     [CommandMethod("SETPANELLOCATION", CommandFlags.Modal)]
-    [CommandMethod("SPL", CommandFlags.Modal)]
     public void SetPanelLocationCommand()
     {
       var (doc, db, ed) = Globals.GetGlobals();
@@ -61,7 +56,6 @@ namespace ElectricalCommands
     }
 
     [CommandMethod("SETSCALE", CommandFlags.Modal)]
-    [CommandMethod("SS", CommandFlags.Modal)]
     public void SetScaleCommand()
     {
       var (doc, db, ed) = Globals.GetGlobals();
@@ -116,7 +110,6 @@ namespace ElectricalCommands
     }
 
     [CommandMethod("SETPANELNAME", CommandFlags.Modal)]
-    [CommandMethod("SPN", CommandFlags.Modal)]
     public void SetPanelNameCommand()
     {
       var (doc, db, ed) = Globals.GetGlobals();
@@ -162,7 +155,6 @@ namespace ElectricalCommands
     }
 
     [CommandMethod("HOMERUN", CommandFlags.Modal)]
-    [CommandMethod("HR", CommandFlags.Modal)]
     public void HomerunCommand()
     {
       var (doc, db, ed) = Globals.GetGlobals();
@@ -170,17 +162,17 @@ namespace ElectricalCommands
 
       if (!ElectricalDrawingSettingsStore.TryReadPanelLocation(db, out var panelLocation))
       {
-        ed.WriteMessage("\nHR requires a panel location. Run SETPANELLOCATION (SPL) first.");
+        ed.WriteMessage("\nHR requires a panel location. Run SETPANELLOCATION first.");
         return;
       }
       if (!ElectricalDrawingSettingsStore.TryReadScale(db, out var scale))
       {
-        ed.WriteMessage("\nHR requires a drawing scale. Run SETSCALE (SS) first.");
+        ed.WriteMessage("\nHR requires a drawing scale. Run SETSCALE first.");
         return;
       }
       if (!ElectricalDrawingSettingsStore.TryReadPanelName(db, out string panelName))
       {
-        ed.WriteMessage("\nHR requires a panel name. Run SETPANELNAME (SPN) first.");
+        ed.WriteMessage("\nHR requires a panel name. Run SETPANELNAME first.");
         return;
       }
 

@@ -13,12 +13,6 @@ namespace ElectricalCommands
   public partial class AuditCommands
   {
     private static ProjectAuditWindow _activeAuditWindow;
-
-    [CommandMethod("PREFLIGHT", CommandFlags.Session)]
-    [CommandMethod("PFL", CommandFlags.Session)]
-    [CommandMethod("QAQC", CommandFlags.Session)]
-    [CommandMethod("PROJECTAUDIT", CommandFlags.Session)]
-    [CommandMethod("SCOPECHECK", CommandFlags.Session)]
     [CommandMethod("DYNAMICCHECKLIST", CommandFlags.Session)]
     public void ProjectAudit()
     {

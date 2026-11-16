@@ -22,16 +22,12 @@ namespace ElectricalCommands
     }
 
     [CommandMethod("KEYNOTETABLE", CommandFlags.Modal | CommandFlags.UsePickSet)]
-    [CommandMethod("KNTABLE", CommandFlags.Modal | CommandFlags.UsePickSet)]
-    [CommandMethod("KNT", CommandFlags.Modal | CommandFlags.UsePickSet)]
     public static void OpenKeyNoteTable()
     {
       RunNoteTableEditor("KEYNOTETABLE", NoteTableKind.Keyed);
     }
 
     [CommandMethod("GENERALNOTETABLE", CommandFlags.Modal | CommandFlags.UsePickSet)]
-    [CommandMethod("GNTABLE", CommandFlags.Modal | CommandFlags.UsePickSet)]
-    [CommandMethod("GNT", CommandFlags.Modal | CommandFlags.UsePickSet)]
     public static void OpenGeneralNoteTable()
     {
       RunNoteTableEditor("GENERALNOTETABLE", NoteTableKind.General);
@@ -221,7 +217,7 @@ namespace ElectricalCommands
         hint = $"Sized for {setting.DisplayText} model space.";
         return 12.0 / setting.PaperInchesPerModelFoot;
       }
-      hint = "Model space has no drawing scale; run SETSCALE (SS) or type a height.";
+      hint = "Model space has no drawing scale; run SETSCALE or type a height.";
       return 1.0;
     }
 

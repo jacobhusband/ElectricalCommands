@@ -13,7 +13,6 @@ namespace ElectricalCommands
   public partial class GeneralCommands
   {
     [CommandMethod("AREALABEL", CommandFlags.UsePickSet)]
-    [CommandMethod("QA", CommandFlags.UsePickSet)]
     public void AREACALCULATOR()
     {
       var (doc, db, ed) = Globals.GetGlobals();

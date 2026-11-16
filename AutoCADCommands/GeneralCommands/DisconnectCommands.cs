@@ -24,7 +24,7 @@ namespace ElectricalCommands
       {
         ed.WriteMessage(
           "\nDisconnect insertion requires a drawing scale. " +
-          "Run SETSCALE (SS) first.");
+          "Run SETSCALE first.");
         return;
       }
 

@@ -50,8 +50,6 @@ namespace ElectricalCommands.ControlSchedules
       }
       s_control = null;
     }
-
-    [CommandMethod("CSCHED", CommandFlags.Modal)]
     public void OpenControlSchedule()
     {
       EnsurePalette();

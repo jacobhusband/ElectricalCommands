@@ -25,11 +25,13 @@ namespace AutoCADCleanupTool
             public Dictionary<string, string> PdfCopies { get; set; }
             public List<CleanPdfReference> Images { get; set; }
             public Dictionary<string, string> ImageCopies { get; set; }
+            public List<CleanPdfReference> MissingMedia { get; set; }
             public string Titleblock { get; set; }
             public string Output { get; set; }
             public double Width { get; set; }
             public double Height { get; set; }
             public string[] Layouts { get; set; }
+            public bool FreezeRevisionLayers { get; set; }
         }
 
         internal sealed class CleanReference
@@ -71,6 +73,16 @@ namespace AutoCADCleanupTool
                 else if (job.Operation == "validate-titleblock")
                     details = ValidateTitleblockBoundary(Application.DocumentManager.MdiActiveDocument.Database, job);
                 else if (job.Operation == "prepare") { PrepareCleanCopies(job); details = new { }; }
+                else if (job.Operation == "strip-proxies")
+                {
+                    var db = Application.DocumentManager.MdiActiveDocument.Database;
+                    if (string.IsNullOrWhiteSpace(job.Output) || File.Exists(job.Output))
+                        throw new InvalidOperationException("Proxy removal requires a new output DWG.");
+                    details = StripProxies(db);
+                    db.SaveAs(job.Output, DwgVersion.Current);
+                }
+                else if (job.Operation == "verify-proxies")
+                    details = CountProxies(Application.DocumentManager.MdiActiveDocument.Database);
                 else if (job.Operation == "embed-media" || job.Operation == "verify-media")
                 {
                     var db = Application.DocumentManager.MdiActiveDocument.Database;
@@ -78,7 +90,7 @@ namespace AutoCADCleanupTool
                     {
                         if (string.IsNullOrWhiteSpace(job.Output) || File.Exists(job.Output))
                             throw new InvalidOperationException("Media output must be a new DWG path.");
-                        EmbedHeadlessMedia(db, Path.GetDirectoryName(job.ResultPath));
+                        EmbedHeadlessMedia(db, Path.GetDirectoryName(job.ResultPath), job.MissingMedia);
                     }
                     details = VerifyLocalMedia(db);
                     if (job.Operation == "embed-media") db.SaveAs(job.Output, DwgVersion.Current);
@@ -174,6 +186,7 @@ namespace AutoCADCleanupTool
             var media = new List<string>();
             var pdfs = new List<CleanPdfReference>();
             var images = new List<CleanPdfReference>();
+            var proxies = new List<object>();
             var paperReferences = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             while (pending.Count > 0)
             {
@@ -233,11 +246,14 @@ namespace AutoCADCleanupTool
                                     media.Add(file + ": " + entity.GetType().Name + " " + entId.Handle);
                             }
                         }
+                        var found = FindProxies(db, tr);
+                        if (found.Entities.Count > 0 || found.Objects.Count > 0)
+                            proxies.Add(new { File = file, Entities = found.Entities.Count, Objects = found.Objects.Count });
                         tr.Commit();
                     }
                 }
             }
-            return new { files = visited.ToArray(), references, media, pdfs, images,
+            return new { files = visited.ToArray(), references, media, pdfs, images, proxies,
                 titleblocks = references.Where(r => paperReferences.Contains(r.Owner + "\n" + r.Name))
                     .Select(r => r.Resolved).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() };
         }
@@ -294,9 +310,35 @@ namespace AutoCADCleanupTool
                 throw new InvalidOperationException("Unsupported media or unreadable titleblock. No cleanup performed.");
             ResetHeadlessWorkflowState();
             EnsureAllLayersVisibleAndUnlocked(db, Application.DocumentManager.MdiActiveDocument.Editor);
+            // Stamp/signature XREFs were already removed by remove-titleblock-marks. Any
+            // other XREF (e.g. the firm logo) is titleblock content: insert-bind it so the
+            // explode and boundary prune below keep its geometry instead of detaching it.
+            var xrefsToBind = new ObjectIdCollection();
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                foreach (ObjectId id in bt)
+                {
+                    var b = (BlockTableRecord)tr.GetObject(id, OpenMode.ForRead);
+                    if (!(b.IsFromExternalReference || b.IsFromOverlayReference) || b.IsDependent ||
+                        IsApprovalMark(b.Name + " " + Path.GetFileName(b.PathName))) continue;
+                    if (!b.IsResolved)
+                        throw new InvalidOperationException($"Titleblock XREF '{b.Name}' is not loaded, so its content cannot be kept. No cleanup performed.");
+                    xrefsToBind.Add(id);
+                }
+                tr.Commit();
+            }
+            if (xrefsToBind.Count > 0)
+            {
+                var savedText = CaptureXrefJustifiedText(db, xrefsToBind.Cast<ObjectId>());
+                db.BindXrefs(xrefsToBind, true);
+                int restoredText = RestoreXrefJustifiedText(db, savedText);
+                Application.DocumentManager.MdiActiveDocument?.Editor.WriteMessage(
+                    $"\nKept {restoredText} justified XREF text position(s) as they plotted before binding.");
+            }
             ExplodeAllBlockReferences();
             CleanupCommands.PruneFixedTitleblock(db, job.Width, job.Height);
-            // CLEANTBLK intentionally removes DWG references after retaining local border geometry.
+            // Only approval-mark references can remain; remove them with the rest of the marks.
             ObjectId[] xrefsToDetach;
             using (var tr = db.TransactionManager.StartTransaction())
             {
@@ -308,6 +350,76 @@ namespace AutoCADCleanupTool
                 tr.Commit();
             }
             foreach (var id in xrefsToDetach) db.DetachXref(id);
+        }
+
+        /// <summary>
+        /// An attached XREF draws justified text at its saved position; binding recomputes
+        /// that position with this computer's font metrics, which can move the text when
+        /// its metrics differ from the authoring machine's. Capture the saved positions
+        /// before binding so RestoreXrefJustifiedText can keep the text where it plotted.
+        /// </summary>
+        internal static Dictionary<string, List<Tuple<string, Point3d, Point3d>>> CaptureXrefJustifiedText(
+            Database db, IEnumerable<ObjectId> xrefIds)
+        {
+            // Keyed by block name: binding can replace the XREF's block table record.
+            var saved = new Dictionary<string, List<Tuple<string, Point3d, Point3d>>>(StringComparer.OrdinalIgnoreCase);
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                foreach (ObjectId id in xrefIds)
+                {
+                    var block = tr.GetObject(id, OpenMode.ForRead) as BlockTableRecord;
+                    Database xrefDb = block != null && block.IsResolved ? block.GetXrefDatabase(false) : null;
+                    if (xrefDb == null) continue;
+                    var texts = new List<Tuple<string, Point3d, Point3d>>();
+                    using (var xtr = xrefDb.TransactionManager.StartOpenCloseTransaction())
+                    {
+                        var model = (BlockTableRecord)xtr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(xrefDb), OpenMode.ForRead);
+                        foreach (ObjectId entityId in model)
+                        {
+                            if (xtr.GetObject(entityId, OpenMode.ForRead) is DBText text &&
+                                !(text is AttributeDefinition) && HasComputedPosition(text))
+                                texts.Add(Tuple.Create(text.TextString, text.Position, text.AlignmentPoint));
+                        }
+                        xtr.Commit();
+                    }
+                    if (texts.Count > 0) saved[block.Name] = texts;
+                }
+                tr.Commit();
+            }
+            return saved;
+        }
+
+        internal static int RestoreXrefJustifiedText(
+            Database db, Dictionary<string, List<Tuple<string, Point3d, Point3d>>> saved)
+        {
+            int restored = 0;
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var table = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                foreach (var pair in saved)
+                {
+                    if (!table.Has(pair.Key)) continue;
+                    var block = tr.GetObject(table[pair.Key], OpenMode.ForRead) as BlockTableRecord;
+                    if (block == null || block.IsFromExternalReference || block.IsFromOverlayReference) continue;
+                    var remaining = new List<Tuple<string, Point3d, Point3d>>(pair.Value);
+                    foreach (ObjectId entityId in block)
+                    {
+                        if (!(tr.GetObject(entityId, OpenMode.ForRead) is DBText text) ||
+                            text is AttributeDefinition || !HasComputedPosition(text))
+                            continue;
+                        var match = remaining.FirstOrDefault(t =>
+                            t.Item1 == text.TextString && t.Item3.DistanceTo(text.AlignmentPoint) <= 1e-6);
+                        if (match == null) continue;
+                        remaining.Remove(match);
+                        if (!IsAwayFromPlottedPosition(text, match.Item2)) continue;
+                        text.UpgradeOpen();
+                        AnchorAtPlottedPosition(text, match.Item2);
+                        restored++;
+                    }
+                }
+                tr.Commit();
+            }
+            return restored;
         }
 
         private static object VerifyCleanDatabase(Database db, bool titleblock)
@@ -324,8 +436,13 @@ namespace AutoCADCleanupTool
                 foreach (ObjectId id in bt)
                 {
                     var block = (BlockTableRecord)tr.GetObject(id, OpenMode.ForRead);
-                    foreach (ObjectId entityId in block)
-                        if (!entityId.IsErased && tr.GetObject(entityId, OpenMode.ForRead) is Wipeout) wipeouts++;
+                    // AutoCAD drops unreferenced anonymous blocks (e.g. a dynamic block's
+                    // leftover representation after explode) on save; they never display.
+                    bool droppedOnSave = block.IsAnonymous && !block.IsLayout &&
+                        block.GetBlockReferenceIds(true, false).Count == 0;
+                    if (!droppedOnSave)
+                        foreach (ObjectId entityId in block)
+                            if (!entityId.IsErased && tr.GetObject(entityId, OpenMode.ForRead) is Wipeout) wipeouts++;
                     if (block.IsLayout && id != bt[BlockTableRecord.ModelSpace])
                         paperEntities += block.Cast<ObjectId>().Count(e => !e.IsErased && e.ObjectClass.DxfName != "VIEWPORT");
                 }
@@ -358,6 +475,8 @@ namespace AutoCADCleanupTool
                         throw new InvalidOperationException("A local titleblock block could not be exploded: " + id.Handle);
                     }
                     var bounds = TryGetExtents(entity);
+                    // Blank text has no extents and draws nothing; it is not titleblock content.
+                    if (!bounds.HasValue && IsBlankText(entity)) continue;
                     if (!bounds.HasValue) throw new InvalidOperationException("Cannot measure titleblock entity " + id.Handle);
                     // Conservative crossing semantics: never discard an entity whose bounds touch the sheet.
                     if (ExtentsIntersectsPolygonXY(bounds.Value, polygon)) keep.Add(id);
@@ -366,6 +485,13 @@ namespace AutoCADCleanupTool
             }
             if (keep.Count == 0) throw new InvalidOperationException("No local titleblock geometry inside the confirmed boundary.");
             EraseEntitiesExcept(db, spaceId, keep);
+        }
+
+        private static bool IsBlankText(Entity entity)
+        {
+            if (entity is DBText text) return string.IsNullOrWhiteSpace(text.TextString);
+            if (entity is MText mtext) return string.IsNullOrWhiteSpace(mtext.Text);
+            return false;
         }
     }
 }

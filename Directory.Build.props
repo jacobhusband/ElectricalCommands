@@ -14,6 +14,11 @@
   <PropertyGroup>
     <!-- Central override for where .bundle folders are emitted -->
     <AutoCADBundleRoot Condition="'$(AutoCADBundleRoot)' == ''">$(AppData)\Autodesk\ApplicationPlugins</AutoCADBundleRoot>
+    <!-- Every plugin project copies into this one bundle. finish-bundle.ps1 writes its
+         PackageContents.xml, command catalog, and AutoLISP files. A project that sets its
+         own AutoCADBundleName (the CleanCAD sandbox) still gets a bundle of its own. -->
+    <AutoCADBundleName Condition="'$(AutoCADBundleName)' == ''">ElectricalCommands</AutoCADBundleName>
+    <AutoCADBundleDir>$(AutoCADBundleRoot)\$(AutoCADBundleName).bundle</AutoCADBundleDir>
   </PropertyGroup>
 
   <PropertyGroup>

@@ -24,14 +24,25 @@ namespace AutoCADCleanupTool
             using (var tr = db.TransactionManager.StartTransaction())
             {
                 var table = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                var pending = new Queue<ObjectId>();
                 foreach (ObjectId blockId in table)
                 {
                     var block = (BlockTableRecord)tr.GetObject(blockId, OpenMode.ForRead);
-                    if (block.IsFromExternalReference || block.IsDependent)
-                    {
-                        if (!block.IsDependent && IsApprovalMark(block.Name + " " + Path.GetFileName(block.PathName))) detach.Add(blockId);
-                        continue;
-                    }
+                    if (block.IsFromExternalReference && !block.IsDependent &&
+                        IsApprovalMark(block.Name + " " + Path.GetFileName(block.PathName))) detach.Add(blockId);
+                    if (block.IsLayout) pending.Enqueue(blockId);
+                }
+                // Walk only inserted content, starting at the layouts. Removing a named
+                // stamp insert removes its appearance without editing its definition's
+                // protected proxy entities. Unused definitions have nothing to remove
+                // from the plotted sheet and are handled by the later purge/proxy stage.
+                var visited = new HashSet<ObjectId>();
+                while (pending.Count > 0)
+                {
+                    ObjectId blockId = pending.Dequeue();
+                    if (!visited.Add(blockId)) continue;
+                    var block = (BlockTableRecord)tr.GetObject(blockId, OpenMode.ForRead);
+                    if (block.IsFromExternalReference || block.IsDependent) continue;
                     foreach (ObjectId id in block)
                     {
                         var entity = tr.GetObject(id, OpenMode.ForRead) as Entity;
@@ -50,14 +61,47 @@ namespace AutoCADCleanupTool
                             markName = Path.GetFileName(source);
                             if (Regex.IsMatch(source, @"(?:^|[\\/])signatures(?:[\\/]|$)", RegexOptions.IgnoreCase)) markName += " signature";
                         }
-                        if (!IsApprovalMark(entity.Layer) && !IsApprovalMark(markName)) continue;
+                        if (!IsApprovalMark(entity.Layer) && !IsApprovalMark(markName))
+                        {
+                            if (entity is BlockReference retained) pending.Enqueue(retained.BlockTableRecord);
+                            continue;
+                        }
                         var layer = (LayerTableRecord)tr.GetObject(entity.LayerId, OpenMode.ForRead);
                         bool locked = layer.IsLocked;
                         if (locked) { layer.UpgradeOpen(); layer.IsLocked = false; }
-                        removed.Add(new { handle = id.Handle.ToString(), kind = entity.GetType().Name, layer = entity.Layer, source });
-                        entity.UpgradeOpen();
-                        entity.Erase();
-                        if (locked) layer.IsLocked = true;
+                        try
+                        {
+                            entity.UpgradeOpen();
+                            entity.Erase();
+                            removed.Add(new { handle = id.Handle.ToString(), kind = entity.GetType().Name, layer = entity.Layer, source });
+                        }
+                        catch (Autodesk.AutoCAD.Runtime.Exception ex) when (entity is ProxyEntity)
+                        {
+                            throw new InvalidOperationException($"Cannot remove stamp/signature proxy {id.Handle} on layer '{entity.Layer}' in block '{block.Name}' ({ex.ErrorStatus}). Open a copy with the originating application/object enabler to remove this mark, then retry. No cleaned drawing was saved.", ex);
+                        }
+                        finally
+                        {
+                            if (locked) layer.IsLocked = true;
+                        }
+                    }
+                }
+                // A stamp/signature XREF can also be referenced from a block definition that
+                // is not inserted anywhere (e.g. a leftover pasted block). Nothing plots from
+                // it, but any remaining reference stops AutoCAD from detaching the XREF.
+                foreach (ObjectId xrefId in detach)
+                {
+                    var xref = (BlockTableRecord)tr.GetObject(xrefId, OpenMode.ForRead);
+                    foreach (ObjectId id in xref.GetBlockReferenceIds(true, false))
+                    {
+                        if (id.IsErased) continue;
+                        var reference = (BlockReference)tr.GetObject(id, OpenMode.ForRead);
+                        var owner = (BlockTableRecord)tr.GetObject(reference.OwnerId, OpenMode.ForRead);
+                        if (owner.IsFromExternalReference || owner.IsDependent) continue;
+                        // Open for write even on a locked layer; the layer state is untouched.
+                        reference = (BlockReference)tr.GetObject(id, OpenMode.ForWrite, false, true);
+                        reference.Erase();
+                        removed.Add(new { handle = id.Handle.ToString(), kind = "BlockReference", layer = reference.Layer,
+                            source = xref.Name + " " + xref.PathName + " (in uninserted block '" + owner.Name + "')" });
                     }
                 }
                 tr.Commit();
@@ -75,6 +119,13 @@ namespace AutoCADCleanupTool
                 throw new InvalidOperationException("Review plotting requires valid sheet dimensions.");
             if (Directory.Exists(job.Output)) throw new IOException("Plot output directory already exists.");
             Directory.CreateDirectory(job.Output);
+            // The stamp-free reference must also lack what sheet cleanup hides on purpose,
+            // so comparing it with the cleaned set leaves only unintended changes.
+            if (job.FreezeRevisionLayers)
+            {
+                int rescued = 0;
+                FreezeRevisionMarkupLayers(db, doc.Editor, new List<(string Name, int Count)>(), ref rescued);
+            }
             var layouts = new List<Tuple<int, string, ObjectId>>();
             using (var tr = db.TransactionManager.StartTransaction())
             {

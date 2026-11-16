@@ -11,8 +11,6 @@ namespace ElectricalCommands
   {
     // Remembered for the AutoCAD session so repeating the command reuses the last direction.
     private static SymbolSide _lastScaledTextSide = SymbolSide.East;
-
-    [CommandMethod("SCALEDTEXT", CommandFlags.Modal)]
     [CommandMethod("TXT", CommandFlags.Modal)]
     public static void InsertScaledText()
     {
@@ -22,7 +20,7 @@ namespace ElectricalCommands
       if (!ElectricalDrawingSettingsStore.TryReadScale(db, out var scale))
       {
         ed.WriteMessage(
-          "\nScaled text requires a drawing scale. Run SETSCALE (SS) first.");
+          "\nScaled text requires a drawing scale. Run SETSCALE first.");
         return;
       }
 

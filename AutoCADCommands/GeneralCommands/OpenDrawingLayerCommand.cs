@@ -15,8 +15,6 @@ namespace ElectricalCommands
     private const string LayerFallbackBaseName = "ACIES-FREEZE-FALLBACK";
 
     [CommandMethod("OPENLAYERS", CommandFlags.Session)]
-    [CommandMethod("OPENFREEZETHAW", CommandFlags.Session)]
-    [CommandMethod("OLAYERS", CommandFlags.Session)]
     public void ManageLayersInOpenDrawings()
     {
       DocumentCollection documents = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager;

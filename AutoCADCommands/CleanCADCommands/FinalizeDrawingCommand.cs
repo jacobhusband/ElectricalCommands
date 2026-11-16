@@ -198,6 +198,7 @@ namespace AutoCADCleanupTool
                         }
 
                         bool bindThrew = false;
+                        var savedText = SimplerCommands.CaptureXrefJustifiedText(db, _originalXrefIds);
                         try
                         {
                             db.BindXrefs(idsToBind, insertBind);
@@ -257,6 +258,10 @@ namespace AutoCADCleanupTool
                             bindCount = individualSuccessCount;
                             ed.WriteMessage($"\nIndividual bind completed: successfully bound {individualSuccessCount} reference(s).");
                         }
+
+                        int restoredText = SimplerCommands.RestoreXrefJustifiedText(db, savedText);
+                        if (restoredText > 0)
+                            ed.WriteMessage($"\nKept {restoredText} justified XREF text position(s) as they plotted before binding.");
 
                         TryRunCopyFromXrefSourceFallback(db, ed, protectedXrefId);
 
@@ -518,6 +523,13 @@ namespace AutoCADCleanupTool
                     tr.Commit();
                 }
 
+                int carriedLayers = CopyXrefLayerOverrides(db, sourceName, uniqueName);
+                if (carriedLayers > 0)
+                {
+                    ed.WriteMessage(
+                        $"\nCarried this drawing's overrides for {carriedLayers} '{sourceName}' layer(s) to the refreshed titleblock.");
+                }
+
                 try
                 {
                     db.DetachXref(protectedXrefId);
@@ -558,6 +570,54 @@ namespace AutoCADCleanupTool
                 failureReason = ex.Message;
                 return false;
             }
+        }
+
+        /// <summary>
+        /// With VISRETAIN, the host keeps its own color/linetype/lineweight/visibility for
+        /// each 'xref|layer'. A fresh attachment starts from the xref file's values, so
+        /// copy the host's settings across before the original definition is detached.
+        /// </summary>
+        private static int CopyXrefLayerOverrides(Database db, string oldXrefName, string newXrefName)
+        {
+            if (!db.Visretain || string.IsNullOrWhiteSpace(oldXrefName) || string.IsNullOrWhiteSpace(newXrefName))
+                return 0;
+
+            string oldPrefix = oldXrefName + "|";
+            string newPrefix = newXrefName + "|";
+            int copied = 0;
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var layers = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
+                var linetypes = (LinetypeTable)tr.GetObject(db.LinetypeTableId, OpenMode.ForRead);
+                foreach (ObjectId id in layers)
+                {
+                    var oldLayer = (LayerTableRecord)tr.GetObject(id, OpenMode.ForRead);
+                    if (!oldLayer.Name.StartsWith(oldPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                    string newName = newPrefix + oldLayer.Name.Substring(oldPrefix.Length);
+                    if (!layers.Has(newName)) continue;
+
+                    var newLayer = (LayerTableRecord)tr.GetObject(layers[newName], OpenMode.ForWrite);
+                    // Dependent linetypes are renamed with the xref; others are shared.
+                    ObjectId linetypeId = oldLayer.LinetypeObjectId;
+                    var linetype = (LinetypeTableRecord)tr.GetObject(linetypeId, OpenMode.ForRead);
+                    if (linetype.Name.StartsWith(oldPrefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string newLinetype = newPrefix + linetype.Name.Substring(oldPrefix.Length);
+                        linetypeId = linetypes.Has(newLinetype) ? linetypes[newLinetype] : newLayer.LinetypeObjectId;
+                    }
+
+                    newLayer.Color = oldLayer.Color;
+                    newLayer.LinetypeObjectId = linetypeId;
+                    newLayer.LineWeight = oldLayer.LineWeight;
+                    newLayer.Transparency = oldLayer.Transparency;
+                    newLayer.IsPlottable = oldLayer.IsPlottable;
+                    newLayer.IsOff = oldLayer.IsOff;
+                    if (db.Clayer != newLayer.ObjectId) newLayer.IsFrozen = oldLayer.IsFrozen;
+                    copied++;
+                }
+                tr.Commit();
+            }
+            return copied;
         }
 
         private static string GetUniqueXrefBlockName(Database db, string preferred)

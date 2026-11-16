@@ -180,7 +180,10 @@ namespace AutoCADCleanupTool
 
                 foreach (var group in groupedByLayout)
                 {
-                    if (group.Count() == 1)
+                    // The same titleblock inserted more than once at the same place (e.g. a
+                    // copy left on a revision layer) covers one sheet area, so it is cleaned
+                    // as a single titleblock; every copy sits inside the kept extents.
+                    if (group.Count() == 1 || AreCoincidentInsertions(group.Select(i => i.Entry)))
                     {
                         var target = group.First();
                         if (target.Entry.Extents == null)
@@ -223,6 +226,22 @@ namespace AutoCADCleanupTool
             {
                 ed.WriteMessage($"\r\nFailed to enumerate paper space XREFs: {ex.Message}");
             }
+        }
+
+        private static bool AreCoincidentInsertions(IEnumerable<XrefReportEntry> entries)
+        {
+            const double tolerance = 1e-4;
+            XrefReportEntry first = null;
+            foreach (var entry in entries)
+            {
+                if (entry.Extents == null) return false;
+                if (first == null) { first = entry; continue; }
+                if (!string.Equals(entry.BlockName, first.BlockName, StringComparison.OrdinalIgnoreCase) ||
+                    entry.Extents.Value.MinPoint.DistanceTo(first.Extents.Value.MinPoint) > tolerance ||
+                    entry.Extents.Value.MaxPoint.DistanceTo(first.Extents.Value.MaxPoint) > tolerance)
+                    return false;
+            }
+            return first != null;
         }
 
         private static bool EnsurePaperSpaceLayoutActive(Document doc, Editor ed, string layoutName)

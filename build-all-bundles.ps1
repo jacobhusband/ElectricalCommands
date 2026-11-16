@@ -1,8 +1,8 @@
 Param(
-    # Location of built .bundle folders. Default aligns with project .csproj settings.
+    # Folder that receives ElectricalCommands.bundle. Default aligns with Directory.Build.props.
     [string]$SourceRoot = "$env:APPDATA\Autodesk\ApplicationPlugins",
 
-    # Where to write zips (relative or absolute). Default: repo AutoCADCommands/dist.
+    # Where to write the zip (relative or absolute). Default: repo AutoCADCommands/dist.
     [string]$OutputRoot = "AutoCADCommands\\dist",
 
     # Optional explicit version override. If empty, script reads from version.props.
@@ -26,14 +26,14 @@ if (-not (Test-Path $bundleScript)) {
     throw "Missing bundle packaging script at $bundleScript"
 }
 
-Write-Host "=== Build + Package All Bundles ==="
+Write-Host "=== Build + Package ElectricalCommands.bundle ==="
 Write-Host "Build script : $buildScript"
 Write-Host "SolutionPath : $SolutionPath"
 Write-Host "SourceRoot   : $SourceRoot"
 Write-Host "OutputRoot   : $OutputRoot"
 Write-Host ""
 
-# Build .NET bundles + AutoLISP bundle into SourceRoot.
+# Build every plugin into ElectricalCommands.bundle under SourceRoot.
 & $buildScript `
     -Configuration $Configuration `
     -SolutionPath $SolutionPath `
@@ -41,5 +41,5 @@ Write-Host ""
     -DotnetPath $DotnetPath
 if ($LASTEXITCODE -ne 0) { exit 1 }
 
-# Zip all bundles into OutputRoot.
+# Zip the bundle into OutputRoot.
 & $bundleScript -SourceRoot $SourceRoot -OutputRoot $OutputRoot -Version $Version

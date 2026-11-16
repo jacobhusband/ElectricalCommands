@@ -20,7 +20,6 @@ namespace ElectricalCommands
         }
 
         [CommandMethod("LAYRED", CommandFlags.UsePickSet)]
-        [CommandMethod("LR", CommandFlags.UsePickSet)]
         public static void TurnLayerRed()
         {
             Document doc = Application.DocumentManager.MdiActiveDocument;

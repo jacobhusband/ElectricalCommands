@@ -9,7 +9,6 @@ namespace ElectricalCommands
   public partial class GeneralCommands
   {
     [CommandMethod("OBJMASK", CommandFlags.UsePickSet)]
-    [CommandMethod("OM", CommandFlags.UsePickSet)]
     public static void WO()
     {
       Autodesk.AutoCAD.ApplicationServices.Document doc = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument;

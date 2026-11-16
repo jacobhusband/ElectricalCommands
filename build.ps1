@@ -3,7 +3,10 @@ param(
     [string]$Configuration = "Release",
     [string]$SolutionPath = "ElectricalCommands.sln",
     [string]$SourceRoot = "$env:APPDATA\Autodesk\ApplicationPlugins",
-    [string]$DotnetPath = ""
+    [string]$DotnetPath = "",
+
+    # Delete the per-plugin bundles from v0.3.0 or earlier that sit in SourceRoot.
+    [switch]$RemoveLegacyBundles
 )
 
 $ErrorActionPreference = "Stop"
@@ -55,11 +58,6 @@ if ($LASTEXITCODE -ne 0) {
     throw "dotnet build failed with exit code $LASTEXITCODE"
 }
 
-# Build the AutoLISP bundle so build-bundles.ps1 can zip it with the others.
-$autoLispScript = Join-Path $scriptRoot "AutoCADCommands\AutoLispCommands\build-autolisp-bundle.ps1"
-if (Test-Path -LiteralPath $autoLispScript) {
-    & $autoLispScript -TargetRoot $SourceRoot
-    if ($LASTEXITCODE -ne 0) {
-        throw "AutoLISP bundle build failed with exit code $LASTEXITCODE"
-    }
-}
+# The build copied every plugin DLL into ElectricalCommands.bundle. Add its manifest,
+# command catalog, and AutoLISP files.
+& (Join-Path $scriptRoot "finish-bundle.ps1") -SourceRoot $SourceRoot -RemoveLegacyBundles:$RemoveLegacyBundles

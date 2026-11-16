@@ -27,7 +27,7 @@ namespace ElectricalCommands
       {
         ed.WriteMessage(
           "\nData symbol insertion requires a drawing scale. " +
-          "Run SETSCALE (SS) first.");
+          "Run SETSCALE first.");
         return;
       }
 

@@ -27,13 +27,6 @@ namespace ElectricalCommands
       SwitchCircuitPalette.Dispose();
     }
 
-    [CommandMethod("SWITCHCIRCUIT", CommandFlags.Modal)]
-    [CommandMethod("SCIRCUIT", CommandFlags.Modal)]
-    public void OpenPalette()
-    {
-      SwitchCircuitPalette.Show();
-    }
-
     [CommandMethod("-SWITCHCIRCUITAPPLY", CommandFlags.UsePickSet | CommandFlags.NoHistory)]
     public void ApplySwitchCircuits()
     {

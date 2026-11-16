@@ -195,8 +195,11 @@ namespace AutoCADCleanupTool
                     var regions = CollectViewportRegionsHeadless(db, ed);
                     if (regions.Count == 0)
                     {
-                        ed.WriteMessage("\nVP2PLHEADLESS: No eligible viewport regions were found. Model Space was left unchanged.");
-                        return false;
+                        // Unmeasurable viewports throw above, so this sheet has no floating
+                        // viewports at all: no layout shows Model Space, and keeping it as is
+                        // cannot change the plotted sheet.
+                        ed.WriteMessage("\nVP2PLHEADLESS: No layout has a floating viewport. Model Space was left unchanged.");
+                        return true;
                     }
 
                     ObjectId modelSpaceId = SymbolUtilityServices.GetBlockModelSpaceId(db);

@@ -12,7 +12,6 @@ namespace ElectricalCommands
   public partial class GeneralCommands
   {
     [CommandMethod("TEXTINCREMENT", CommandFlags.UsePickSet)]
-    [CommandMethod("TI", CommandFlags.UsePickSet)]
     public void TextIncrement()
     {
       Autodesk.AutoCAD.ApplicationServices.Document doc = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument;

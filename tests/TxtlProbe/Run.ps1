@@ -11,7 +11,7 @@ New-Item -ItemType Directory -Path $output -Force | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'GeneralCommands build failed.' }
 & $DotnetPath build (Join-Path $PSScriptRoot 'TxtlProbe.csproj') -c Release '-p:TargetFrameworks=net8.0-windows' --nologo -v quiet -clp:ErrorsOnly
 if ($LASTEXITCODE -ne 0) { throw 'Probe build failed.' }
-$assembly = (Join-Path $bundleRoot 'ElectricalCommands.GeneralCommands.bundle/Contents/net8.0-windows/AutoCADCommands.GeneralCommands.dll').Replace('\', '/')
+$assembly = (Join-Path $bundleRoot 'ElectricalCommands.bundle/Contents/net8.0-windows/AutoCADCommands.GeneralCommands.dll').Replace('\', '/')
 $probe = (Join-Path $PSScriptRoot 'bin/Release/net8.0-windows/Acies.TxtlProbe.dll').Replace('\', '/')
 $savedAssembly = $env:ACIES_TXTL_ASSEMBLY
 $savedReport = $env:ACIES_TXTL_REPORT

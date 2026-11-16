@@ -22,7 +22,6 @@ namespace ElectricalCommands
     private static bool _lastWholeDrawing = true;
 
     [CommandMethod("CIRCUITREMAP", CommandFlags.Modal | CommandFlags.UsePickSet)]
-    [CommandMethod("CREMAP", CommandFlags.Modal | CommandFlags.UsePickSet)]
     public static void CircuitRemap()
     {
       var (doc, db, ed) = Globals.GetGlobals();

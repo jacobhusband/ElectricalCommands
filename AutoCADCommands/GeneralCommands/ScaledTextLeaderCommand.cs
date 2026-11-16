@@ -20,7 +20,7 @@ namespace ElectricalCommands
 
       if (!ElectricalDrawingSettingsStore.TryReadScale(db, out var scale))
       {
-        ed.WriteMessage("\nTXTL requires a drawing scale. Run SETSCALE (SS) first.");
+        ed.WriteMessage("\nTXTL requires a drawing scale. Run SETSCALE first.");
         return;
       }
 

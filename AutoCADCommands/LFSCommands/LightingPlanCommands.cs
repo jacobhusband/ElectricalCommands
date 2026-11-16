@@ -69,12 +69,6 @@ namespace ElectricalCommands
       }
     }
 
-    [CommandMethod("LPSCAN", CommandFlags.Modal)]
-    public void LightingPlanScanAlias()
-    {
-      LightingPlanScan();
-    }
-
     [CommandMethod("LIGHTPLANAPPLY", CommandFlags.Modal)]
     public void LightingPlanApply()
     {
@@ -159,12 +153,6 @@ namespace ElectricalCommands
       {
         editor.WriteMessage($"\nLIGHTPLANAPPLY failed: {ex.Message}");
       }
-    }
-
-    [CommandMethod("LPAPPLY", CommandFlags.Modal)]
-    public void LightingPlanApplyAlias()
-    {
-      LightingPlanApply();
     }
 
     private static LightingPlanSnapshot ScanLightingPlan(

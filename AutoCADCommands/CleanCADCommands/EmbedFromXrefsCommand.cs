@@ -8,7 +8,9 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Globalization;
 using System.IO;
+using System.Text;
 using System.Runtime.InteropServices;
 using AutoCADApp = Autodesk.AutoCAD.ApplicationServices.Application;
 using Spire.Pdf;
@@ -35,6 +37,7 @@ namespace AutoCADCleanupTool
                 {
                     var bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
                     var modelSpace = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
+                    var drawOrder = new ExplodedDrawOrder(tr, modelSpace);
 
                     int explodedCount;
                     int totalExploded = 0;
@@ -80,6 +83,7 @@ namespace AutoCADCleanupTool
                                     db,
                                     modelSpace,
                                     br,
+                                    drawOrder,
                                     out int repairedLayers,
                                     out string failureReason))
                                 {
@@ -101,6 +105,7 @@ namespace AutoCADCleanupTool
                     } while (explodedCount > 0);
 
                     ed.WriteMessage($"\nFull pre-explode summary: exploded {totalExploded} local block reference(s); skipped {totalSkippedExternalOrDependent} XREF/dependent block reference(s); repaired {totalLayerFallbacks} invalid layer assignment(s).");
+                    drawOrder.Apply();
                     tr.Commit();
                 }
             }
@@ -127,6 +132,7 @@ namespace AutoCADCleanupTool
                 {
                     var bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
                     var modelSpace = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
+                    var drawOrder = new ExplodedDrawOrder(tr, modelSpace);
 
                     int explodedCount;
                     int totalExploded = 0;
@@ -175,6 +181,7 @@ namespace AutoCADCleanupTool
                                     db,
                                     modelSpace,
                                     br,
+                                    drawOrder,
                                     out int repairedLayers,
                                     out string failureReason))
                                 {
@@ -197,6 +204,7 @@ namespace AutoCADCleanupTool
                     } while (explodedCount > 0);
 
                     ed.WriteMessage($"\nCLEANCAD pre-explode summary: exploded {totalExploded} local block reference(s); skipped {totalSkippedAttributed} attributed block reference(s), {totalSkippedExternalOrDependent} XREF/dependent block reference(s); repaired {totalLayerFallbacks} invalid layer assignment(s).");
+                    drawOrder.Apply();
                     tr.Commit();
                 }
             }
@@ -246,6 +254,11 @@ namespace AutoCADCleanupTool
                 return false;
             }
 
+            // Exploding an unevenly scaled block turns circles into ellipses and cannot
+            // carry text faithfully, and arcs from a mirrored block plot differently from
+            // the block itself; the sheet workflow keeps such blocks intact.
+            if (skipAttributedBlocks && (GetUniformScale(br) == 0 || IsMirrored(br))) return false;
+
             return true;
         }
 
@@ -254,6 +267,7 @@ namespace AutoCADCleanupTool
             Database db,
             BlockTableRecord targetSpace,
             BlockReference br,
+            ExplodedDrawOrder drawOrder,
             out int repairedLayerCount,
             out string failureReason)
         {
@@ -265,11 +279,15 @@ namespace AutoCADCleanupTool
             {
                 br.UpgradeOpen();
                 br.Explode(explodedObjects);
+                explodedObjects = ReplaceAttributesWithText(tr, db, br, explodedObjects);
+                var displayedTextPositions = GetDisplayedJustifiedTextPositions(tr, br);
+                double uniformScale = GetUniformScale(br);
 
                 foreach (DBObject obj in explodedObjects)
                 {
                     if (obj is Entity ent)
                     {
+                        PreserveInsertAppearance(tr, db, br, ent, uniformScale, displayedTextPositions);
                         if (!EnsureEntityHasHostLayer(db, tr, ent, out bool repairedLayer))
                         {
                             failureReason = "exploded entity did not have a valid host layer and no fallback layer was available";
@@ -292,17 +310,346 @@ namespace AutoCADCleanupTool
                 return false;
             }
 
+            var appended = new List<ObjectId>();
             foreach (DBObject obj in explodedObjects)
             {
                 if (obj is Entity ent)
                 {
-                    targetSpace.AppendEntity(ent);
+                    appended.Add(targetSpace.AppendEntity(ent));
                     tr.AddNewlyCreatedDBObject(ent, true);
                 }
             }
 
+            drawOrder.Replace(br.ObjectId, appended);
             br.Erase();
             return true;
+        }
+
+        /// <summary>
+        /// Exploded entities are appended last, so they would draw over everything that
+        /// used to cover the block. Put them back in the block's place in the draw order.
+        /// </summary>
+        private sealed class ExplodedDrawOrder
+        {
+            private readonly Transaction _tr;
+            private readonly BlockTableRecord _space;
+            private readonly ObjectIdCollection _initial;
+            private readonly Dictionary<ObjectId, List<ObjectId>> _replacements = new Dictionary<ObjectId, List<ObjectId>>();
+
+            internal ExplodedDrawOrder(Transaction tr, BlockTableRecord space)
+            {
+                _tr = tr;
+                _space = space;
+                _initial = ((DrawOrderTable)tr.GetObject(space.DrawOrderTableId, OpenMode.ForRead)).GetFullDrawOrder(0);
+            }
+
+            internal void Replace(ObjectId block, List<ObjectId> contents) => _replacements[block] = contents;
+
+            internal void Apply()
+            {
+                if (_replacements.Count == 0) return;
+                var order = new ObjectIdCollection();
+                var pending = new Stack<ObjectId>();
+                for (int i = _initial.Count - 1; i >= 0; i--) pending.Push(_initial[i]);
+                // Nested blocks exploded in later passes expand in place, recursively.
+                while (pending.Count > 0)
+                {
+                    ObjectId id = pending.Pop();
+                    if (_replacements.TryGetValue(id, out var contents))
+                    {
+                        for (int i = contents.Count - 1; i >= 0; i--) pending.Push(contents[i]);
+                    }
+                    else if (!id.IsErased)
+                    {
+                        order.Add(id);
+                    }
+                }
+                ((DrawOrderTable)_tr.GetObject(_space.DrawOrderTableId, OpenMode.ForWrite)).SetRelativeDrawOrder(order);
+            }
+        }
+
+        /// <summary>
+        /// BlockReference.Explode returns transformed copies but drops what the insert
+        /// lent its contents when drawn: layer-0 entities take the insert's layer and
+        /// BYBLOCK properties take the insert's. Exploded copies would fall back to
+        /// layer 0 and the defaults, changing plotted colors and lineweights.
+        /// Explode also leaves MText inline distances unscaled and re-justifies text
+        /// with local font metrics, moving labels away from where they were drawn.
+        /// </summary>
+        private static void PreserveInsertAppearance(
+            Transaction tr,
+            Database db,
+            BlockReference br,
+            Entity ent,
+            double uniformScale,
+            List<Tuple<string, Point3d, Point3d>> displayedTextPositions)
+        {
+            if (ent.LayerId == db.LayerZero && br.LayerId != db.LayerZero)
+                ent.LayerId = br.LayerId;
+
+            // A BYLAYER insert lends the insert layer's value, which BYLAYER on the
+            // exploded entity reproduces only when it sits on that same layer.
+            bool sameLayer = ent.LayerId == br.LayerId;
+            LayerTableRecord insertLayer = null;
+            Func<LayerTableRecord> layer = () =>
+                insertLayer ?? (insertLayer = (LayerTableRecord)tr.GetObject(br.LayerId, OpenMode.ForRead));
+
+            if (ent.Color.IsByBlock)
+                ent.Color = br.Color.IsByLayer && !sameLayer ? layer().Color : br.Color;
+            if (ent.LinetypeId == db.ByBlockLinetype)
+                ent.LinetypeId = br.LinetypeId == db.ByLayerLinetype && !sameLayer ? layer().LinetypeObjectId : br.LinetypeId;
+            if (ent.LineWeight == LineWeight.ByBlock)
+                ent.LineWeight = br.LineWeight == LineWeight.ByLayer && !sameLayer ? layer().LineWeight : br.LineWeight;
+            if (ent.Transparency.IsByBlock)
+                ent.Transparency = br.Transparency.IsByLayer && !sameLayer ? layer().Transparency : br.Transparency;
+
+            if (ent is MText mtext && uniformScale > 0 && Math.Abs(uniformScale - 1.0) > 1e-12)
+            {
+                string scaled = ScaleMTextInlineDistances(mtext.Contents, uniformScale);
+                if (!string.Equals(scaled, mtext.Contents, StringComparison.Ordinal))
+                    mtext.Contents = scaled;
+            }
+            else if (ent is DBText text && !(text is AttributeDefinition) && HasComputedPosition(text))
+            {
+                foreach (var displayed in displayedTextPositions)
+                {
+                    if (displayed.Item1 == text.TextString &&
+                        displayed.Item3.DistanceTo(text.AlignmentPoint) <= 1e-6)
+                    {
+                        // AutoCAD re-justifies the copy when it is saved; compute that now.
+                        text.AdjustAlignment(db);
+                        if (IsAwayFromPlottedPosition(text, displayed.Item2))
+                            AnchorAtPlottedPosition(text, displayed.Item2);
+                        displayedTextPositions.Remove(displayed);
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Inserts and XREFs draw justified text at its saved position. Explode and bind
+        // recompute that position with this computer's font metrics, which can disagree.
+        private static bool IsAwayFromPlottedPosition(DBText text, Point3d plotted) =>
+            plotted.DistanceTo(text.Position) > 1e-8;
+
+        // AutoCAD re-justifies modified text from its alignment point, so a restored
+        // position would not stick: anchor the text at its plotted baseline start instead.
+        private static void AnchorAtPlottedPosition(DBText text, Point3d plotted)
+        {
+            text.Justify = AttachmentPoint.BaseLeft;
+            text.Position = plotted;
+        }
+
+        /// <summary>
+        /// Explode returns the block's attribute definitions, not the insert's values: the
+        /// definitions would show tags (or nothing) where the values plotted. Keep what the
+        /// insert displayed instead: each visible attribute's value, and constant attributes,
+        /// as plain text. Other definitions never display on an insert and are dropped.
+        /// </summary>
+        private static DBObjectCollection ReplaceAttributesWithText(
+            Transaction tr, Database db, BlockReference br, DBObjectCollection exploded)
+        {
+            var contents = new DBObjectCollection();
+            foreach (DBObject obj in exploded)
+            {
+                if (!(obj is AttributeDefinition definition))
+                {
+                    contents.Add(obj);
+                    continue;
+                }
+                if (definition.Constant && !definition.Invisible && definition.Visible)
+                    contents.Add(AttributeAsText(db, definition, definition.IsMTextAttributeDefinition ? definition.MTextAttributeDefinition : null));
+                definition.Dispose();
+            }
+            foreach (ObjectId id in br.AttributeCollection)
+            {
+                if (id.IsErased || !(tr.GetObject(id, OpenMode.ForRead) is AttributeReference attribute)) continue;
+                if (attribute.Invisible || !attribute.Visible || string.IsNullOrEmpty(attribute.TextString)) continue;
+                contents.Add(AttributeAsText(db, attribute, attribute.IsMTextAttribute ? attribute.MTextAttribute : null));
+            }
+            return contents;
+        }
+
+        private static Entity AttributeAsText(Database db, DBText source, MText multiline)
+        {
+            if (multiline != null)
+            {
+                var copy = (MText)multiline.Clone();
+                copy.SetPropertiesFrom(source);
+                return copy;
+            }
+            var text = new DBText();
+            text.SetDatabaseDefaults(db);
+            text.SetPropertiesFrom(source);
+            text.Normal = source.Normal;
+            text.Thickness = source.Thickness;
+            text.TextStyleId = source.TextStyleId;
+            text.Height = source.Height;
+            text.WidthFactor = source.WidthFactor;
+            text.Oblique = source.Oblique;
+            text.Rotation = source.Rotation;
+            text.IsMirroredInX = source.IsMirroredInX;
+            text.IsMirroredInY = source.IsMirroredInY;
+            text.TextString = source.TextString;
+            text.HorizontalMode = source.HorizontalMode;
+            text.VerticalMode = source.VerticalMode;
+            text.Position = source.Position;
+            if (HasComputedPosition(source))
+            {
+                text.AlignmentPoint = source.AlignmentPoint;
+                text.AdjustAlignment(db);
+                if (IsAwayFromPlottedPosition(text, source.Position))
+                    AnchorAtPlottedPosition(text, source.Position);
+            }
+            return text;
+        }
+
+        private static bool HasComputedPosition(DBText text)
+        {
+            if (text.HorizontalMode == TextHorizontalMode.TextAlign ||
+                text.HorizontalMode == TextHorizontalMode.TextFit)
+                return false;
+            return text.HorizontalMode != TextHorizontalMode.TextLeft ||
+                   text.VerticalMode != TextVerticalMode.TextBase;
+        }
+
+        // Saved position and alignment point of each justified text in the block,
+        // in the insert's coordinates, to pair with the exploded copies.
+        private static List<Tuple<string, Point3d, Point3d>> GetDisplayedJustifiedTextPositions(
+            Transaction tr,
+            BlockReference br)
+        {
+            var positions = new List<Tuple<string, Point3d, Point3d>>();
+            var definition = (BlockTableRecord)tr.GetObject(br.BlockTableRecord, OpenMode.ForRead);
+            Matrix3d transform = br.BlockTransform;
+            foreach (ObjectId id in definition)
+            {
+                if (!(tr.GetObject(id, OpenMode.ForRead) is DBText text) ||
+                    text is AttributeDefinition ||
+                    !HasComputedPosition(text))
+                    continue;
+                positions.Add(Tuple.Create(
+                    text.TextString,
+                    text.Position.TransformBy(transform),
+                    text.AlignmentPoint.TransformBy(transform)));
+            }
+            return positions;
+        }
+
+        private static bool IsMirrored(BlockReference br)
+        {
+            CoordinateSystem3d axes = br.BlockTransform.CoordinateSystem3d;
+            return axes.Xaxis.CrossProduct(axes.Yaxis).DotProduct(axes.Zaxis) < 0;
+        }
+
+        private static double GetUniformScale(BlockReference br)
+        {
+            Scale3d factors = br.ScaleFactors;
+            double x = Math.Abs(factors.X), y = Math.Abs(factors.Y);
+            return Math.Abs(x - y) <= 1e-9 * Math.Max(x, y) ? x : 0;
+        }
+
+        /// <summary>
+        /// Scales the absolute distances embedded in MText contents: \H heights without
+        /// the relative 'x' suffix, and \p indents, paragraph spacing and tab stops.
+        /// Relative factors, fonts, colors and stacked fractions are left untouched.
+        /// </summary>
+        internal static string ScaleMTextInlineDistances(string contents, double scale)
+        {
+            if (string.IsNullOrEmpty(contents) || contents.IndexOf('\\') < 0) return contents;
+
+            var result = new StringBuilder(contents.Length + 16);
+            int i = 0;
+            while (i < contents.Length)
+            {
+                char c = contents[i];
+                if (c != '\\' || i + 1 >= contents.Length)
+                {
+                    result.Append(c);
+                    i++;
+                    continue;
+                }
+
+                char code = contents[i + 1];
+                if (code == 'H' || code == 'p' || code == 'S')
+                {
+                    int end = i + 2;
+                    while (end < contents.Length && contents[end] != ';')
+                        end += code == 'S' && contents[end] == '\\' ? 2 : 1;
+                    if (end >= contents.Length)
+                    {
+                        result.Append(contents, i, contents.Length - i);
+                        break;
+                    }
+
+                    string argument = contents.Substring(i + 2, end - i - 2);
+                    if (code == 'H') argument = ScaleHeightArgument(argument, scale);
+                    else if (code == 'p') argument = ScaleParagraphArgument(argument, scale);
+                    result.Append('\\').Append(code).Append(argument).Append(';');
+                    i = end + 1;
+                    continue;
+                }
+
+                // \\, \{, \}, \P and codes such as \f...; whose argument holds no
+                // backslash: keep the pair and let the argument pass through as text.
+                result.Append(c).Append(code);
+                i += 2;
+            }
+            return result.ToString();
+        }
+
+        private static string ScaleHeightArgument(string argument, double scale)
+        {
+            if (argument.EndsWith("x", StringComparison.OrdinalIgnoreCase)) return argument;
+            return ScaleNumber(argument, scale);
+        }
+
+        private static string ScaleParagraphArgument(string argument, double scale)
+        {
+            string[] items = argument.Split(',');
+            bool inTabs = false;
+            for (int k = 0; k < items.Length; k++)
+            {
+                string item = items[k];
+                string prefix = string.Empty;
+                if (item.Length > 1 && item[0] == 'x' && char.IsLetter(item[1]))
+                {
+                    prefix = "x";
+                    item = item.Substring(1);
+                }
+                if (item.Length == 0) continue;
+
+                char key = item[0];
+                if (inTabs && (char.IsDigit(key) || key == '.' || key == '-'))
+                {
+                    items[k] = prefix + ScaleNumber(item, scale);
+                }
+                else if (inTabs && (key == 'c' || key == 'r' || key == 'd') && item.Length > 1 && !char.IsLetter(item[1]))
+                {
+                    items[k] = prefix + key + ScaleNumber(item.Substring(1), scale);
+                }
+                else if (key == 't')
+                {
+                    inTabs = true;
+                    string rest = item.Substring(1);
+                    string tabType = rest.Length > 1 && (rest[0] == 'c' || rest[0] == 'r' || rest[0] == 'd') ? rest.Substring(0, 1) : string.Empty;
+                    items[k] = prefix + "t" + tabType + ScaleNumber(rest.Substring(tabType.Length), scale);
+                }
+                else
+                {
+                    inTabs = false;
+                    if (key == 'i' || key == 'l' || key == 'r' || key == 'b' || key == 'a')
+                        items[k] = prefix + key + ScaleNumber(item.Substring(1), scale);
+                }
+            }
+            return string.Join(",", items);
+        }
+
+        private static string ScaleNumber(string value, double scale)
+        {
+            if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double number))
+                return value;
+            return (number * scale).ToString("0.############", CultureInfo.InvariantCulture);
         }
 
         private static bool EnsureEntityHasHostLayer(

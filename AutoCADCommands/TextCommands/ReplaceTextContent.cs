@@ -10,7 +10,6 @@ namespace ElectricalCommands
   public partial class GeneralCommands
   {
     [CommandMethod("TEXTREPLACE", CommandFlags.UsePickSet)]
-    [CommandMethod("TN", CommandFlags.UsePickSet)]
     public void TextReplace()
     {
       Autodesk.AutoCAD.ApplicationServices.Document doc = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument;

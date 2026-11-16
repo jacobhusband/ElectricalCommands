@@ -500,7 +500,7 @@ namespace ElectricalCommands
       Button setPanelName = CreateSettingsButton("Set", SetPanelNameButton_Click);
       AddSettingsRow(
         settingsGrid, "Panel", _panelNameTextBox, setPanelName,
-        "Panel name", "Command: SETPANELNAME   Shortcut: SPN",
+        "Panel name", "Command: SETPANELNAME",
         "Sets the panel name HR and RC use to label home runs and circuits (for example LP-1A). Needed before HR, RC, and linking a panel schedule.");
 
       _scaleComboBox = new ComboBox
@@ -513,21 +513,21 @@ namespace ElectricalCommands
       Button setScale = CreateSettingsButton("Set", SetScaleButton_Click);
       AddSettingsRow(
         settingsGrid, "Scale", _scaleComboBox, setScale,
-        "Drawing scale", "Command: SETSCALE   Shortcut: SS",
+        "Drawing scale", "Command: SETSCALE",
         "Sets the scale new symbols, text, and home runs are sized for. R and RC also pick the scale up from the active viewport when you run them inside one.");
 
       _locationValue = CreateValueLabel();
       Button pickLocation = CreateSettingsButton("Pick", PickLocationButton_Click);
       AddSettingsRow(
         settingsGrid, "Location", _locationValue, pickLocation,
-        "Panel location", "Command: SETPANELLOCATION   Shortcut: SPL",
+        "Panel location", "Command: SETPANELLOCATION",
         "Marks where the panel is so HR can point its arrow toward it. Pick it in the same space (model space or the viewport) where you draw home runs.");
 
       _scheduleValue = CreateValueLabel();
       Button linkSchedule = CreateSettingsButton("Link", LinkScheduleButton_Click);
       AddSettingsRow(
         settingsGrid, "Schedule", _scheduleValue, linkSchedule,
-        "Panel schedule", "Command: SETPANELSCHEDULE   Shortcut: SPS",
+        "Panel schedule", "Command: SETPANELSCHEDULE",
         "Links the panel's Excel schedule workbook. RC writes receptacle circuits into it, so close the workbook in Excel before running RC. If the workbook has no sheet for the panel yet, you can create one by copying a template sheet.");
 
       _receptacleCircuitMaxComboBox = new ComboBox
@@ -1115,12 +1115,12 @@ namespace ElectricalCommands
 
     private void PickLocationButton_Click(object sender, EventArgs e)
     {
-      DraftingPalette.RunCommand("SPL", "SPL: pick the panel location in the drawing.");
+      DraftingPalette.RunCommand("SETPANELLOCATION", "SETPANELLOCATION: pick the panel location in the drawing.");
     }
 
     private void LinkScheduleButton_Click(object sender, EventArgs e)
     {
-      DraftingPalette.RunCommand("SPS", "SPS: choose the panel schedule workbook.");
+      DraftingPalette.RunCommand("SETPANELSCHEDULE", "SETPANELSCHEDULE: choose the panel schedule workbook.");
     }
 
     private void SetScaleButton_Click(object sender, EventArgs e)

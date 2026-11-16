@@ -884,92 +884,7 @@ namespace AutoCADCleanupTool
                 // 4) Freeze layers matching requested patterns
                 if (!_skipLayerFreezing)
                 {
-                    using (var tr = db.TransactionManager.StartTransaction())
-                    {
-                        var lt = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
-                        ObjectId originalClayer = db.Clayer;
-                        ObjectId fallbackClayer = ObjectId.Null;
-
-                        foreach (ObjectId layerId in lt)
-                        {
-                            LayerTableRecord ltr = null;
-                            try { ltr = (LayerTableRecord)tr.GetObject(layerId, OpenMode.ForWrite); }
-                            catch { continue; }
-                            if (ltr == null) continue;
-
-                            string lname = (ltr.Name ?? string.Empty).ToLowerInvariant();
-                            bool matchCloud = lname.Contains("cloud");
-                            bool matchDelta = lname.Contains("delta");
-                            if ((matchCloud || matchDelta) && !ltr.IsFrozen)
-                            {
-                                try
-                                {
-                                    if (db.Clayer == layerId)
-                                    {
-                                        if (fallbackClayer.IsNull)
-                                        {
-                                            foreach (ObjectId candidateId in lt)
-                                            {
-                                                if (candidateId == layerId) continue;
-                                                var candidate = tr.GetObject(candidateId, OpenMode.ForRead, false) as LayerTableRecord;
-                                                if (candidate == null || candidate.IsErased || candidate.IsFrozen || candidate.IsOff) continue;
-                                                fallbackClayer = candidateId;
-                                                break;
-                                            }
-                                        }
-                                        if (!fallbackClayer.IsNull)
-                                        {
-                                            db.Clayer = fallbackClayer;
-                                        }
-                                        else
-                                        {
-                                            ed.WriteMessage($"\nSkipping freeze for current layer '{ltr.Name}' (no safe fallback current layer available).");
-                                            continue;
-                                        }
-                                    }
-
-                                    int rescued = RescueComplianceEntitiesFromLayer(db, ed, layerId, ltr.Name);
-                                    if (rescued < 0)
-                                    {
-                                        ed.WriteMessage($"\nSkipping freeze for layer '{ltr.Name}' because layer '0' is unavailable for compliance rescue.");
-                                        continue;
-                                    }
-                                    if (rescued > 0)
-                                    {
-                                        complianceRescued += rescued;
-                                        rescuedByLayer.Add((ltr.Name, rescued));
-                                        ed.WriteMessage($"\nRescued {rescued} compliance entit" +
-                                            (rescued == 1 ? "y" : "ies") +
-                                            $" from layer '{ltr.Name}' to layer '0'.");
-                                    }
-
-                                    ltr.IsFrozen = true;
-                                    layersFrozen++;
-                                }
-                                catch (System.Exception ex)
-                                {
-                                    ed.WriteMessage($"\nFailed to freeze layer '{ltr.Name}': {ex.Message}");
-                                }
-                            }
-                        }
-
-                        try
-                        {
-                            if (!originalClayer.IsNull &&
-                                originalClayer.IsValid &&
-                                !originalClayer.IsErased)
-                            {
-                                var originalLtr = tr.GetObject(originalClayer, OpenMode.ForRead, false) as LayerTableRecord;
-                                if (originalLtr != null && !originalLtr.IsErased && !originalLtr.IsFrozen)
-                                {
-                                    db.Clayer = originalClayer;
-                                }
-                            }
-                        }
-                        catch { }
-
-                        tr.Commit();
-                    }
+                    layersFrozen += FreezeRevisionMarkupLayers(db, ed, rescuedByLayer, ref complianceRescued);
                 }
                 else
                 {
@@ -989,6 +904,101 @@ namespace AutoCADCleanupTool
             {
                 ed.WriteMessage($"\nDetach operation failed: {ex.Message}");
             }
+        }
+
+        // Revision clouds and deltas are not part of a clean sheet: freeze every layer
+        // named like one, after moving compliance attachments off it. Returns the count.
+        internal static int FreezeRevisionMarkupLayers(
+            Database db, Editor ed, List<(string Name, int Count)> rescuedByLayer, ref int complianceRescued)
+        {
+            int layersFrozen = 0;
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var lt = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
+                ObjectId originalClayer = db.Clayer;
+                ObjectId fallbackClayer = ObjectId.Null;
+
+                foreach (ObjectId layerId in lt)
+                {
+                    LayerTableRecord ltr = null;
+                    try { ltr = (LayerTableRecord)tr.GetObject(layerId, OpenMode.ForWrite); }
+                    catch { continue; }
+                    if (ltr == null) continue;
+
+                    string lname = (ltr.Name ?? string.Empty).ToLowerInvariant();
+                    bool matchCloud = lname.Contains("cloud");
+                    bool matchDelta = lname.Contains("delta");
+                    if ((matchCloud || matchDelta) && !ltr.IsFrozen)
+                    {
+                        try
+                        {
+                            if (db.Clayer == layerId)
+                            {
+                                if (fallbackClayer.IsNull)
+                                {
+                                    foreach (ObjectId candidateId in lt)
+                                    {
+                                        if (candidateId == layerId) continue;
+                                        var candidate = tr.GetObject(candidateId, OpenMode.ForRead, false) as LayerTableRecord;
+                                        if (candidate == null || candidate.IsErased || candidate.IsFrozen || candidate.IsOff) continue;
+                                        fallbackClayer = candidateId;
+                                        break;
+                                    }
+                                }
+                                if (!fallbackClayer.IsNull)
+                                {
+                                    db.Clayer = fallbackClayer;
+                                }
+                                else
+                                {
+                                    ed.WriteMessage($"\nSkipping freeze for current layer '{ltr.Name}' (no safe fallback current layer available).");
+                                    continue;
+                                }
+                            }
+
+                            int rescued = RescueComplianceEntitiesFromLayer(db, ed, layerId, ltr.Name);
+                            if (rescued < 0)
+                            {
+                                ed.WriteMessage($"\nSkipping freeze for layer '{ltr.Name}' because layer '0' is unavailable for compliance rescue.");
+                                continue;
+                            }
+                            if (rescued > 0)
+                            {
+                                complianceRescued += rescued;
+                                rescuedByLayer.Add((ltr.Name, rescued));
+                                ed.WriteMessage($"\nRescued {rescued} compliance entit" +
+                                    (rescued == 1 ? "y" : "ies") +
+                                    $" from layer '{ltr.Name}' to layer '0'.");
+                            }
+
+                            ltr.IsFrozen = true;
+                            layersFrozen++;
+                        }
+                        catch (System.Exception ex)
+                        {
+                            ed.WriteMessage($"\nFailed to freeze layer '{ltr.Name}': {ex.Message}");
+                        }
+                    }
+                }
+
+                try
+                {
+                    if (!originalClayer.IsNull &&
+                        originalClayer.IsValid &&
+                        !originalClayer.IsErased)
+                    {
+                        var originalLtr = tr.GetObject(originalClayer, OpenMode.ForRead, false) as LayerTableRecord;
+                        if (originalLtr != null && !originalLtr.IsErased && !originalLtr.IsFrozen)
+                        {
+                            db.Clayer = originalClayer;
+                        }
+                    }
+                }
+                catch { }
+
+                tr.Commit();
+            }
+            return layersFrozen;
         }
     }
 }

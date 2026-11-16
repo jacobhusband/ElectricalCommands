@@ -8,7 +8,6 @@ namespace ElectricalCommands
   public partial class GeneralCommands
   {
     [CommandMethod("NEWLAYER", CommandFlags.Modal)]
-    [CommandMethod("NL", CommandFlags.Modal)]
     public static void CreateNewLayer()
     {
       var (doc, db, ed) = Globals.GetGlobals();

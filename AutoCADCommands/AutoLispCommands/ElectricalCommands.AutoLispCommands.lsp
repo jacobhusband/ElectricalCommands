@@ -74,17 +74,105 @@
   )
 )
 
+;; ---------------------------------------------------------------------------
+;; Command switches
+;; The ACIES desktop app (Tools > AutoCAD Plugins > Commands) writes the names
+;; of switched-off commands, one per line, to
+;; %USERPROFILE%\Documents\ProjectManagementApp\autocad_disabled_commands.txt.
+;; ec-lisp-commands.txt (written at build time, one "file.lsp|COMMAND" per
+;; line) says which file defines which command.
+;; ---------------------------------------------------------------------------
+
+;; Returns the non-blank, non-comment lines of a text file in upper case.
+(defun ec-read-name-list (path / f line names)
+  (if (and (= (type path) 'STR) (setq f (open path "r")))
+    (progn
+      (while (setq line (read-line f))
+        (setq line (strcase (vl-string-trim " \t\r" line)))
+        (if (and (/= line "") (/= (substr line 1 1) "#"))
+          (setq names (cons line names))
+        )
+      )
+      (close f)
+    )
+  )
+  names
+)
+
+;; Returns ((FILE . COMMAND) ...) from ec-lisp-commands.txt, in upper case.
+(defun ec-read-command-map ( / pairs pos)
+  (if (= (type ec-base-dir) 'STR)
+    (foreach line (ec-read-name-list (strcat ec-base-dir "\\ec-lisp-commands.txt"))
+      (if (setq pos (vl-string-position (ascii "|") line))
+        (setq pairs
+          (cons (cons (substr line 1 pos) (substr line (+ pos 2))) pairs)
+        )
+      )
+    )
+  )
+  pairs
+)
+
+;; The commands a file defines, per ec-lisp-commands.txt.
+(defun ec-file-commands (fname / names)
+  (foreach pair ec-command-map
+    (if (= (car pair) (strcase fname))
+      (setq names (cons (cdr pair) names))
+    )
+  )
+  names
+)
+
+;; T when every command a file defines is switched off. Such a file is not
+;; loaded at all, which leaves its command names free for the user's own
+;; aliases and functions.
+(defun ec-file-switched-off (fname / names)
+  (setq names (ec-file-commands fname))
+  (and
+    names
+    ec-commands-off
+    (vl-every '(lambda (name) (member name ec-commands-off)) names)
+  )
+)
+
+(setq ec-command-map (ec-read-command-map))
+(setq ec-commands-off
+  (if (getenv "USERPROFILE")
+    (ec-read-name-list
+      (strcat
+        (getenv "USERPROFILE")
+        "\\Documents\\ProjectManagementApp\\autocad_disabled_commands.txt"
+      )
+    )
+  )
+)
+
 (setq ec-autolisp-files (ec-discover-lisp-files))
 
 (if ec-autolisp-files
   (progn
     (setq ec-total-count (length ec-autolisp-files))
     (setq ec-loaded-count 0)
+    (setq ec-off-count 0)
     (princ (strcat "\n[ElectricalCommands] Discovered " (itoa ec-total-count) " utility .lsp file(s)."))
 
     (foreach f ec-autolisp-files
-      (if (ec-load-lisp f)
-        (setq ec-loaded-count (+ ec-loaded-count 1))
+      (if (ec-file-switched-off f)
+        (setq ec-off-count (+ ec-off-count (length (ec-file-commands f))))
+        (if (ec-load-lisp f)
+          (progn
+            (setq ec-loaded-count (+ ec-loaded-count 1))
+            ;; A file with some commands on and some off: clear the ones that are off.
+            (foreach name (ec-file-commands f)
+              (if (member name ec-commands-off)
+                (progn
+                  (set (read (strcat "c:" name)) nil)
+                  (setq ec-off-count (+ ec-off-count 1))
+                )
+              )
+            )
+          )
+        )
       )
     )
 
@@ -95,6 +183,15 @@
         "/"
         (itoa ec-total-count)
         ")."
+      )
+    )
+    (if (> ec-off-count 0)
+      (princ
+        (strcat
+          "\n[ElectricalCommands] "
+          (itoa ec-off-count)
+          " AutoLISP command(s) switched off in the ACIES app."
+        )
       )
     )
   )

@@ -13,7 +13,6 @@ namespace ElectricalCommands
   public partial class GeneralCommands
   {
     [CommandMethod("IMGSHEETS")]
-    [CommandMethod("QI")]
     public void InsertPNGImages()
     {
       Database acCurDb;

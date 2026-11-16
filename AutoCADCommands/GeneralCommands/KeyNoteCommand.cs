@@ -26,12 +26,6 @@ namespace ElectricalCommands
       RunKeyedNoteCommand(false);
     }
 
-    [CommandMethod("KNV", CommandFlags.Modal)]
-    public void KeyedNoteValueCommand()
-    {
-      RunKeyedNoteCommand(true);
-    }
-
     private void RunKeyedNoteCommand(bool reuseValue)
     {
       var (doc, db, ed) = Globals.GetGlobals();
@@ -339,35 +333,6 @@ namespace ElectricalCommands
       }
     }
 
-    private static void DumpKnBlockDiagnostics(Database db, Editor ed)
-    {
-      using (Transaction tr = db.TransactionManager.StartTransaction())
-      {
-        BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
-        if (!bt.Has(KnBlockName))
-        {
-          ed.WriteMessage($"\n[KN diag] block {KnBlockName} missing");
-          tr.Commit();
-          return;
-        }
-
-        BlockTableRecord btr = (BlockTableRecord)tr.GetObject(bt[KnBlockName], OpenMode.ForRead);
-        ed.WriteMessage($"\n[KN diag] block {KnBlockName}: Annotative={btr.Annotative}, Origin={btr.Origin}, HasPreviewIcon={btr.HasPreviewIcon}");
-        int count = 0;
-        foreach (ObjectId id in btr)
-        {
-          Entity ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
-          if (ent == null) continue;
-          count++;
-          string extra = string.Empty;
-          try { extra = $", Annotative={ent.Annotative}, Visible={ent.Visible}"; } catch { }
-          ed.WriteMessage($"\n[KN diag]   entity {count}: {ent.GetType().Name} on layer '{ent.Layer}' color={ent.ColorIndex}{extra}");
-        }
-        ed.WriteMessage($"\n[KN diag] total entities: {count}");
-        tr.Commit();
-      }
-    }
-
     private static string PromptKnKeyValue(Editor ed, string defaultValue)
     {
       string prompt = string.IsNullOrEmpty(defaultValue)
@@ -445,5 +410,34 @@ namespace ElectricalCommands
         return false;
       }
     }
+    private static void DumpKnBlockDiagnostics(Database db, Editor ed)
+    {
+      using (Transaction tr = db.TransactionManager.StartTransaction())
+      {
+        BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+        if (!bt.Has(KnBlockName))
+        {
+          ed.WriteMessage($"\n[KN diag] block {KnBlockName} missing");
+          tr.Commit();
+          return;
+        }
+
+        BlockTableRecord btr = (BlockTableRecord)tr.GetObject(bt[KnBlockName], OpenMode.ForRead);
+        ed.WriteMessage($"\n[KN diag] block {KnBlockName}: Annotative={btr.Annotative}, Origin={btr.Origin}, HasPreviewIcon={btr.HasPreviewIcon}");
+        int count = 0;
+        foreach (ObjectId id in btr)
+        {
+          Entity ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
+          if (ent == null) continue;
+          count++;
+          string extra = string.Empty;
+          try { extra = $", Annotative={ent.Annotative}, Visible={ent.Visible}"; } catch { }
+          ed.WriteMessage($"\n[KN diag]   entity {count}: {ent.GetType().Name} on layer '{ent.Layer}' color={ent.ColorIndex}{extra}");
+        }
+        ed.WriteMessage($"\n[KN diag] total entities: {count}");
+        tr.Commit();
+      }
+    }
+
   }
 }

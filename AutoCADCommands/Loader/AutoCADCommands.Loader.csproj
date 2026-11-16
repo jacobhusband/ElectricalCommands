@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Configuration>Release</Configuration>
+    <PackageId>Electrical.AutoCAD.Loader</PackageId>
+    <Description>Turns off the ACIES commands a user has switched off.</Description>
+    <AssemblyName>AutoCADCommands.Loader</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="*.cs" />
+    <EmbeddedResource Include="..\required-commands.txt" LogicalName="ElectricalCommands.RequiredCommands" />
+  </ItemGroup>
+
+  <Target Name="CopyDllsToBundle" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
+    <PropertyGroup>
+      <TargetSubFolder>$(AutoCADBundleDir)\Contents\$(TargetFramework)</TargetSubFolder>
+    </PropertyGroup>
+
+    <MakeDir Directories="$(TargetSubFolder)" />
+    <Copy SkipUnchangedFiles="true" Retries="20" RetryDelayMilliseconds="100" SourceFiles="$(TargetPath)" DestinationFolder="$(TargetSubFolder)" />
+  </Target>
+
+</Project>

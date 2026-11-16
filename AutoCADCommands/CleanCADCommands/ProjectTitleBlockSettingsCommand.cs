@@ -7,7 +7,6 @@ namespace AutoCADCleanupTool
     public partial class CleanupCommands
     {
         [CommandMethod("SETTITLEBLOCK", CommandFlags.Modal)]
-        [CommandMethod("STB", CommandFlags.Modal)]
         public static void SetProjectTitleBlockBoundary()
         {
             Document doc = Application.DocumentManager.MdiActiveDocument;

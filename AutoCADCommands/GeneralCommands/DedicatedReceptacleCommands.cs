@@ -212,7 +212,7 @@ namespace ElectricalCommands
       {
         editor.WriteMessage(
           "\nDedicated circuiting requires a panel name. " +
-          "Run SETPANELNAME (SPN) first.");
+          "Run SETPANELNAME first.");
         return;
       }
 
@@ -223,7 +223,7 @@ namespace ElectricalCommands
       {
         editor.WriteMessage(
           "\nDedicated circuiting requires a linked panel schedule. " +
-          "Run SETPANELSCHEDULE (SPS) first.");
+          "Run SETPANELSCHEDULE first.");
         return;
       }
 
@@ -287,7 +287,7 @@ namespace ElectricalCommands
       {
         editor.WriteMessage(
           "\nDedicated circuiting requires a linked panel schedule. " +
-          "Run SETPANELSCHEDULE (SPS) first.");
+          "Run SETPANELSCHEDULE first.");
         return;
       }
 

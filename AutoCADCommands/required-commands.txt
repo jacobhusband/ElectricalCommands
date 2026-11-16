@@ -1,0 +1,20 @@
+# Commands used by automation, editor callbacks, or shared configuration.
+# These are always registered and are not offered as command switches.
+# Clean Drawings writes this command into its accoreconsole script.
+ACIESCLEANJOB
+# Headless sheet cleanup, also called directly by ACIESCLEANJOB.
+CLEANCAD2
+# Noninteractive title-block cleanup entry point using the batch job contract.
+CLEANTBLK2
+# The active CONTROLSCHEDULE editor queues this command from Load Selected.
+CSCHEDLOAD
+# The active CONTROLSCHEDULE editor queues this command from Place New Table.
+CSCHEDPLACE
+# The active CONTROLSCHEDULE editor queues this command from Update Linked / Selected.
+CSCHEDUPDATE
+# Applies the reviewed instructions exported by the desktop lighting planner.
+LIGHTPLANAPPLY
+# Exports snapshots consumed by the desktop lighting planner.
+LIGHTPLANSCAN
+# The shared title-block settings validation directs users here to configure or repair the boundary.
+SETTITLEBLOCK

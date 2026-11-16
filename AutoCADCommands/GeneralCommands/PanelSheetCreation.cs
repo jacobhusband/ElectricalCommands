@@ -122,7 +122,7 @@ namespace ElectricalCommands
       : base(
         $"Could not find panel {panelName} in the workbook. Available panel " +
         $"worksheets: {(availableWorksheets.Count == 0 ? "none" : string.Join(", ", availableWorksheets))}. " +
-        "Run SETPANELSCHEDULE (SPS) to create a worksheet for it.")
+        "Run SETPANELSCHEDULE to create a worksheet for it.")
     {
       PanelName = panelName;
       AvailableWorksheets = availableWorksheets;

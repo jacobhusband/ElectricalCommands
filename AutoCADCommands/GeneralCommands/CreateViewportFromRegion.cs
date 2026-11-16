@@ -18,7 +18,6 @@ namespace ElectricalCommands
     private const double ViewportAutoFitMaximumHeight = 22.0;
 
     [CommandMethod("VPFROMREG")]
-    [CommandMethod("QVP")]
     public void CREATEVIEWPORTFROMREGION()
     {
       Document doc = Autodesk.AutoCAD.ApplicationServices.Application

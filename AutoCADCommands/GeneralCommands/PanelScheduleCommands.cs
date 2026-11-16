@@ -18,7 +18,6 @@ namespace ElectricalCommands
     internal const int DefaultPanelSpareCount = 6;
 
     [CommandMethod("SETPANELSCHEDULE", CommandFlags.Modal)]
-    [CommandMethod("SPS", CommandFlags.Modal)]
     public static void SetPanelScheduleCommand()
     {
       Document document = Application.DocumentManager.MdiActiveDocument;
@@ -33,7 +32,7 @@ namespace ElectricalCommands
         out string panelName))
       {
         editor.WriteMessage(
-          "\nSet the panel name with SETPANELNAME (SPN) before " +
+          "\nSet the panel name with SETPANELNAME before " +
           "linking a panel schedule.");
         return;
       }
@@ -165,92 +164,6 @@ namespace ElectricalCommands
         out counts);
     }
 
-    [CommandMethod("SETSPARES", CommandFlags.Modal)]
-    [CommandMethod("SPSPARES", CommandFlags.Modal)]
-    [CommandMethod("SETSPANELSPARES", CommandFlags.Modal)]
-    public static void SetPanelSparesCommand()
-    {
-      Document document = Application.DocumentManager.MdiActiveDocument;
-      if (document == null)
-      {
-        return;
-      }
-
-      Editor editor = document.Editor;
-      if (!ElectricalDrawingSettingsStore.TryReadPanelName(
-        document.Database,
-        out string panelName))
-      {
-        editor.WriteMessage(
-          "\nSet the panel name with SETPANELNAME (SPN) first.");
-        return;
-      }
-
-      if (!ElectricalDrawingSettingsStore.TryReadPanelSchedule(
-        document.Database,
-        out var panelSchedule) ||
-        string.IsNullOrWhiteSpace(panelSchedule.WorkbookPath) ||
-        !File.Exists(panelSchedule.WorkbookPath))
-      {
-        editor.WriteMessage(
-          "\nNo linked panel schedule found. Run SETPANELSCHEDULE (SPS) first.");
-        return;
-      }
-
-      int defaultSpares = Math.Max(
-        0,
-        Math.Min(panelSchedule.SpareCount, panelSchedule.CircuitCapacity));
-      PromptIntegerOptions spareOptions = new PromptIntegerOptions(
-        $"\nEnter the number of spare circuits to reserve in panel {panelName} " +
-        $"<{defaultSpares}>: ")
-      {
-        AllowNone = true,
-        AllowNegative = false,
-        AllowZero = true,
-        DefaultValue = defaultSpares,
-        LowerLimit = 0,
-        UpperLimit = panelSchedule.CircuitCapacity,
-        UseDefaultValue = true,
-      };
-      PromptIntegerResult spareResult = editor.GetInteger(spareOptions);
-      if (spareResult.Status != PromptStatus.OK &&
-          spareResult.Status != PromptStatus.None)
-      {
-        editor.WriteMessage("\nSet panel spares canceled.");
-        return;
-      }
-
-      int spareCount = spareResult.Status == PromptStatus.None
-        ? defaultSpares
-        : spareResult.Value;
-
-      try
-      {
-        string worksheetName = PanelScheduleWorkbookAllocator.PreparePanel(
-          panelSchedule.WorkbookPath,
-          panelName,
-          panelSchedule.CircuitCapacity,
-          spareCount,
-          out PanelCircuitCounts counts);
-
-        ElectricalDrawingSettingsStore.WritePanelSchedule(
-          document.Database,
-          panelSchedule.WorkbookPath,
-          panelSchedule.CircuitCapacity,
-          spareCount);
-        DraftingPalette.Refresh();
-
-        editor.WriteMessage(
-          $"\nPanel {panelName} spares set to {spareCount} on worksheet \"{worksheetName}\"." +
-          $"\n{FormatPanelCircuitStatus(panelName, counts)}");
-      }
-      catch (System.Exception ex)
-      {
-        editor.WriteMessage(
-          $"\nUnable to update panel spares: {ex.Message}");
-      }
-    }
-
     private static string ResolveDrawingDirectory(Document document)
     {
       try
@@ -315,24 +228,6 @@ namespace ElectricalCommands
       {
         return string.Empty;
       }
-    }
-
-    private static string BuildReservedCircuitSummary(
-      int circuitCapacity,
-      int spareCount)
-    {
-      if (spareCount <= 0)
-      {
-        return "no circuits";
-      }
-      List<string> numbers = new List<string>();
-      for (int circuit = Math.Max(1, circuitCapacity - spareCount + 1);
-           circuit <= circuitCapacity;
-           circuit++)
-      {
-        numbers.Add(circuit.ToString(CultureInfo.InvariantCulture));
-      }
-      return "circuits " + string.Join(", ", numbers);
     }
 
     internal static string FormatPanelCircuitStatus(
@@ -1649,5 +1544,23 @@ namespace ElectricalCommands
       internal string LoadDescriptionAddress { get; set; } = string.Empty;
       internal string ConnectedKvaAddress { get; set; } = string.Empty;
     }
+    private static string BuildReservedCircuitSummary(
+      int circuitCapacity,
+      int spareCount)
+    {
+      if (spareCount <= 0)
+      {
+        return "no circuits";
+      }
+      List<string> numbers = new List<string>();
+      for (int circuit = Math.Max(1, circuitCapacity - spareCount + 1);
+           circuit <= circuitCapacity;
+           circuit++)
+      {
+        numbers.Add(circuit.ToString(CultureInfo.InvariantCulture));
+      }
+      return "circuits " + string.Join(", ", numbers);
+    }
+
   }
 }

@@ -11,7 +11,6 @@ namespace ElectricalCommands
   public partial class GeneralCommands
   {
     [CommandMethod("TEXTADD", CommandFlags.UsePickSet)]
-    [CommandMethod("TA", CommandFlags.UsePickSet)]
     public void TextAdd()
     {
       Autodesk.AutoCAD.ApplicationServices.Document doc = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument;

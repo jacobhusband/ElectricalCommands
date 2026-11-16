@@ -15,60 +15,6 @@ namespace ElectricalCommands
     private const double AddNoteDefaultTextHeight = 0.1;
     private const double AddNoteDefaultWidthFactor = 80.0;
 
-    [CommandMethod("ADDNOTE", CommandFlags.Modal)]
-    public void AddNote()
-    {
-      var (doc, db, ed) = Globals.GetGlobals();
-      if (doc == null || db == null || ed == null)
-      {
-        throw new InvalidOperationException("No active AutoCAD document is available.");
-      }
-
-      string stage = "notes load";
-      try
-      {
-        AddNoteLoadResult loadResult = AddNoteStore.Load();
-        if (loadResult.Tabs == null || loadResult.Tabs.Count == 0)
-        {
-          ed.WriteMessage($"\nADDNOTE: {loadResult.StatusMessage}");
-          return;
-        }
-
-        stage = "note selection";
-        string selectedNote = PromptForAddNoteText(loadResult.Tabs);
-        if (string.IsNullOrWhiteSpace(selectedNote))
-        {
-          ed.WriteMessage("\nADDNOTE canceled.");
-          return;
-        }
-
-        stage = "insertion point selection";
-        PromptPointOptions pointOptions = new PromptPointOptions(
-          "\nClick existing MText to append note, or click empty space to create MText: "
-        );
-        PromptPointResult pointResult = ed.GetPoint(pointOptions);
-        if (pointResult.Status != PromptStatus.OK)
-        {
-          ed.WriteMessage("\nADDNOTE canceled.");
-          return;
-        }
-
-        stage = "drawing update";
-        AddNoteToDrawing(db, ed, pointResult.Value, selectedNote);
-      }
-      catch (System.Exception ex)
-      {
-        ed.WriteMessage($"\nADDNOTE error during {stage}: {ex.Message}");
-      }
-    }
-
-    private static string PromptForAddNoteText(List<AddNoteTab> tabs)
-    {
-      AddNotePickerWindow window = new AddNotePickerWindow(tabs);
-      bool? result = window.ShowDialog();
-      return result == true ? window.SelectedNoteText : string.Empty;
-    }
-
     private static void AddNoteToDrawing(
       Database db,
       Editor ed,

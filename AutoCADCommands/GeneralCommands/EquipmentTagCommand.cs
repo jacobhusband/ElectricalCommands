@@ -13,7 +13,6 @@ namespace ElectricalCommands
     private static string _lastEquipmentTagValue;
 
     [CommandMethod("EQUIPMENTTAG", CommandFlags.Modal)]
-    [CommandMethod("ETAG", CommandFlags.Modal)]
     public void EquipmentTagCommand()
     {
       var (doc, db, ed) = Globals.GetGlobals();

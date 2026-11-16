@@ -9,7 +9,6 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <AutoCADBundleName>ElectricalCommands.GeneralCommands</AutoCADBundleName>
     <AutoCADBundleVersion>$(Version)</AutoCADBundleVersion>
     <AutoCADBundleDescription>Miscellaneous commands for AutoCAD.</AutoCADBundleDescription>
     <AutoCADBundleAuthor>ACIES Engineering</AutoCADBundleAuthor>
@@ -26,91 +25,19 @@
   <ItemGroup>
     <PackageReference Update="Microsoft.Office.Interop.Excel" GeneratePathProperty="true" />
     <PackageReference Update="MicrosoftOfficeCore" GeneratePathProperty="true" />
-    <!-- OCR engine for ETAGOCR. -->
-    <PackageReference Include="Tesseract" Version="5.2.0" GeneratePathProperty="true" />
   </ItemGroup>
 
-  <ItemGroup>
-    <None Update="tessdata\eng.traineddata" CopyToOutputDirectory="PreserveNewest" />
-  </ItemGroup>
 
   <!-- WPF XAML Pages -->
   <ItemGroup>
-    <Page Include="AddNotePickerWindow.xaml" />
     <Page Include="DedicatedEquipmentPickerWindow.xaml" />
     <Page Include="NoteTableWindow.xaml" />
     <Page Include="OpenDrawingLayerWindow.xaml" />
     <Page Include="PanelSheetCreateWindow.xaml" />
     <Page Include="ProjectChecklistWindow.xaml" />
     <Page Include="RoomNamingWindow.xaml" />
-    <Page Include="SwitchConfigurationWindow.xaml" />
     <Page Include="ViewportFromRegionOptionsWindow.xaml" />
-    <Page Include="XrefPickerWindow.xaml" />
   </ItemGroup>
-
-  <Target Name="CreateAutoCADBundle" AfterTargets="Build" Condition="'$(Configuration)' == 'Release' AND '$(TargetFramework)' == 'net48'">
-    <PropertyGroup>
-      <BundleDir>$(AutoCADBundleRoot)\$(AutoCADBundleName).bundle</BundleDir>
-      <BundleContentsDir>$(BundleDir)\Contents</BundleContentsDir>
-    </PropertyGroup>
-
-    <MakeDir Directories="$(BundleContentsDir)" />
-
-<PropertyGroup>
-      <PackageContents><![CDATA[<?xml version="1.0" encoding="utf-8"?>
-<ApplicationPackage
-  SchemaVersion="1.0"
-  AutodeskProduct="AutoCAD"
-  ProductType="Application"
-  Name="$(AutoCADBundleName)"
-  Description="$(AutoCADBundleDescription)"
-  AppVersion="$(AutoCADBundleVersion)"
-  Author="$(AutoCADBundleAuthor)"
-  Icon=""
-  OnlineDocumentation=""
-  ProductCode="$(AutoCADBundleProductCode)"
-  UpgradeCode="{b7f2d2c3-9b7b-4f1c-8a36-1e5c2f8d7c42}"
-  HelpFile="">
-  <CompanyDetails
-    Name="$(AutoCADBundleAuthor)"
-    Url="$(AutoCADCompanyUrl)"
-    Email="$(AutoCADCompanyEmail)" />
-  
-  <!-- COMPONENT 1: AutoCAD 2025+ (.NET 8) -->
-  <Components Description="AutoCAD 2025+">
-    <RuntimeRequirements OS="Win64" Platform="AutoCAD*" SeriesMin="R25.0" />
-    <ComponentEntry
-      AppName="$(AssemblyName)"
-      ModuleName="Contents\net8.0-windows\$(AssemblyName).dll"
-      AppDescription="$(AutoCADBundleDescription)"
-      LoadOnAutoCADStartup="True"
-      LoadOnCommandInvocation="True">
-      <Commands>
-        <Command Global="*" Local="*" />
-      </Commands>
-    </ComponentEntry>
-  </Components>
-
-  <!-- COMPONENT 2: AutoCAD 2021-2024 (.NET 4.8) -->
-  <Components Description="AutoCAD 2021-2024">
-    <RuntimeRequirements OS="Win64" Platform="AutoCAD*" SeriesMin="R24.0" SeriesMax="R24.9" />
-    <ComponentEntry
-      AppName="$(AssemblyName)"
-      ModuleName="Contents\net48\$(AssemblyName).dll"
-      AppDescription="$(AutoCADBundleDescription)"
-      LoadOnAutoCADStartup="True"
-      LoadOnCommandInvocation="True">
-      <Commands>
-        <Command Global="*" Local="*" />
-      </Commands>
-    </ComponentEntry>
-  </Components>
-
-</ApplicationPackage>]]></PackageContents>
-    </PropertyGroup>
-
-    <WriteLinesToFile File="$(BundleDir)\PackageContents.xml" Lines="$(PackageContents)" Overwrite="true" Encoding="utf-8" />
-  </Target>
 
   <!-- 
     FILE COPY TARGET
@@ -118,38 +45,28 @@
   -->
   <Target Name="CopyDllsToBundle" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
     <PropertyGroup>
-      <BundleDir>$(AutoCADBundleRoot)\$(AutoCADBundleName).bundle</BundleDir>
+      <BundleDir>$(AutoCADBundleDir)</BundleDir>
       <TargetSubFolder>$(BundleDir)\Contents\$(TargetFramework)</TargetSubFolder>
     </PropertyGroup>
     
     <MakeDir Directories="$(TargetSubFolder)" />
     
     <!-- Copy the Main Output DLL -->
-    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(TargetSubFolder)" />
+    <Copy SkipUnchangedFiles="true" Retries="20" RetryDelayMilliseconds="100" SourceFiles="$(TargetPath)" DestinationFolder="$(TargetSubFolder)" />
 
     <!-- Copy all Dependencies (NuGet DLLs like Newtonsoft.Json, FreeSpire.PDF, etc.) -->
-    <Copy SourceFiles="@(ReferenceCopyLocalPaths)" DestinationFolder="$(TargetSubFolder)" />
+    <Copy SkipUnchangedFiles="true" Retries="20" RetryDelayMilliseconds="100" SourceFiles="@(ReferenceCopyLocalPaths)" DestinationFolder="$(TargetSubFolder)" />
 
     <!-- AutoCAD 2025+ uses .NET 8, where Office PIAs are not resolved from the .NET Framework GAC. -->
     <ItemGroup Condition="'$(TargetFramework)' == 'net8.0-windows'">
       <PanelScheduleInterop Include="$(PkgMicrosoft_Office_Interop_Excel)\lib\netstandard2.0\Microsoft.Office.Interop.Excel.dll" />
       <PanelScheduleInterop Include="$(PkgMicrosoftOfficeCore)\lib\net35\Office.dll" />
     </ItemGroup>
-    <Copy
+    <Copy SkipUnchangedFiles="true" Retries="20" RetryDelayMilliseconds="100"
       SourceFiles="@(PanelScheduleInterop)"
       DestinationFolder="$(TargetSubFolder)"
       Condition="'$(TargetFramework)' == 'net8.0-windows'" />
 
-    <!-- ETAGOCR: Tesseract's managed wrapper (net8 does not copy package DLLs), its x64 native DLLs, and the English data. -->
-    <Copy
-      SourceFiles="$(PkgTesseract)\lib\netstandard2.0\Tesseract.dll"
-      DestinationFolder="$(TargetSubFolder)"
-      Condition="'$(TargetFramework)' == 'net8.0-windows'" />
-    <ItemGroup>
-      <TesseractNative Include="$(PkgTesseract)\x64\*.dll" />
-    </ItemGroup>
-    <Copy SourceFiles="@(TesseractNative)" DestinationFolder="$(TargetSubFolder)\x64" />
-    <Copy SourceFiles="tessdata\eng.traineddata" DestinationFolder="$(TargetSubFolder)\tessdata" />
   </Target>
 
 </Project>

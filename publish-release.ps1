@@ -99,13 +99,16 @@ if (-not $zipFiles) {
     exit 1
 }
 $assetsToUpload += $zipFiles
-if ($zipFiles.Count -ne 10) { throw "Expected all 10 plugin ZIPs; found $($zipFiles.Count)." }
+$expectedZip = "ElectricalCommands-v$version.zip"
+if ($zipFiles.Count -ne 1 -or $zipFiles[0].Name -ne $expectedZip) {
+    throw "Expected only $expectedZip in $distRoot; found: $($zipFiles.Name -join ', '). Remove ZIPs left from an earlier build."
+}
 foreach ($zip in $zipFiles) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archive = [System.IO.Compression.ZipFile]::OpenRead($zip.FullName)
     try {
         $versionEntry = $archive.GetEntry('version.txt')
-        if (-not $versionEntry -or -not $archive.GetEntry('PackageContents.xml')) {
+        if (-not $versionEntry -or -not $archive.GetEntry('PackageContents.xml') -or -not $archive.GetEntry('commands.json')) {
             throw "Invalid plugin archive: $($zip.Name)"
         }
         $reader = [System.IO.StreamReader]::new($versionEntry.Open())

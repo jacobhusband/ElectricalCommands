@@ -15,7 +15,6 @@ namespace ElectricalCommands
     [CommandMethod("CHECKLIST", CommandFlags.Session)]
     [CommandMethod("CHECKLISTS", CommandFlags.Session)]
     [CommandMethod("PROJECTCHECKLIST", CommandFlags.Session)]
-    [CommandMethod("PCL", CommandFlags.Session)]
     public void ProjectChecklist()
     {
       var doc = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument;

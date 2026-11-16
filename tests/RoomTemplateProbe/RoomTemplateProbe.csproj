@@ -1,4 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><AssemblyName>Acies.RoomTemplateProbe</AssemblyName></PropertyGroup>
-  <ItemGroup><Compile Include="Probe.cs" /></ItemGroup>
-</Project>

@@ -34,7 +34,7 @@ namespace ElectricalCommands
       {
         ed.WriteMessage(
           "\nJunction box insertion requires a drawing scale. " +
-          "Run SETSCALE (SS) first.");
+          "Run SETSCALE first.");
         return;
       }
 
