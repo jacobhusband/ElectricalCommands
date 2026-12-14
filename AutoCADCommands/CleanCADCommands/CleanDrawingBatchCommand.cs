@@ -32,6 +32,7 @@ namespace AutoCADCleanupTool
             public double Height { get; set; }
             public string[] Layouts { get; set; }
             public bool FreezeRevisionLayers { get; set; }
+            public SetupJobSpec Setup { get; set; }
         }
 
         internal sealed class CleanReference
@@ -61,6 +62,10 @@ namespace AutoCADCleanupTool
                     throw new InvalidOperationException("Missing job/result path.");
                 object details;
                 if (job.Operation == "scan") details = ScanCleanInputs(job);
+                else if (job.Operation == "setup-inspect") details = InspectSetupInputs(job);
+                else if (job.Operation == "setup-prep-titleblock") details = PrepSetupTitleblock(Application.DocumentManager.MdiActiveDocument.Database, job);
+                else if (job.Operation == "setup-prep-xref") details = PrepSetupXref(Application.DocumentManager.MdiActiveDocument.Database, job);
+                else if (job.Operation == "setup-apply") details = ApplySetupToSheet(Application.DocumentManager.MdiActiveDocument.Database, job);
                 else if (job.Operation == "plot-review") details = PlotCleanReview(job);
                 else if (job.Operation == "remove-titleblock-marks")
                 {
@@ -309,6 +314,7 @@ namespace AutoCADCleanupTool
             if (!preflight.Succeeded || preflight.RasterImageCount > 0 || preflight.UnderlayCount > 0 || preflight.LinkedOleCount > 0)
                 throw new InvalidOperationException("Unsupported media or unreadable titleblock. No cleanup performed.");
             ResetHeadlessWorkflowState();
+            using var originalLayers = new TemporaryLayerAccess(db);
             EnsureAllLayersVisibleAndUnlocked(db, Application.DocumentManager.MdiActiveDocument.Editor);
             // Stamp/signature XREFs were already removed by remove-titleblock-marks. Any
             // other XREF (e.g. the firm logo) is titleblock content: insert-bind it so the

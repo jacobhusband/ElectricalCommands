@@ -19,7 +19,9 @@
 
   <ItemGroup>
     <Compile Include="*.cs" />
+    <Compile Include="..\Shared\DrawingSpace.cs" Link="Shared\DrawingSpace.cs" />
     <Compile Include="..\Shared\ProjectTitleBlockSettings.cs" Link="Shared\ProjectTitleBlockSettings.cs" />
+    <Compile Include="..\Shared\ViewportCreationHelper.cs" Link="Shared\ViewportCreationHelper.cs" />
   </ItemGroup>
 
   <!-- 
