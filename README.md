@@ -24,6 +24,11 @@ The choice is stored outside the bundle, in `%USERPROFILE%\Documents\ProjectMana
 
 A few commands are always on and are not listed: commands that other commands run in sequence (the steps of `FINALIZE`), the `-` command-line variants, and headless helpers. The headless console (`accoreconsole.exe`), which the desktop application uses for batch work, always has every .NET command.
 
+Run `CLEANTBLK` on a working copy of a title block in AutoCAD. It uses the saved
+project boundary or prompts for two corners, explodes local blocks, removes
+model-space objects outside the boundary, embeds images and detaches XREFs.
+`CLEANTBLK2` remains reserved for automation with an `ACIES_CLEAN_JOB` request.
+
 The November 2026 command cleanup retired 90 disabled command names and their
 unused implementations. Where a removed name was only an alias, the enabled
 canonical command remains (for example `TEXTADD`, `SETSCALE`, and `OPENLAYERS`).
@@ -70,6 +75,38 @@ Note tables use the LFS and EQS text: ARIALNARROW-1-8 in color 4, with a
 1/4" "KEYED NOTES" or "GENERAL NOTES" title over 3/32" notes (scaled for
 model space). Each note's first line is centered on its keyed-note hexagon, and
 notes are 1/8" apart. Renumbering with `-KNT` or `-GNT` reapplies this styling.
+
+## Room labels
+
+Run `AREALABEL`, select room polylines, and optionally enter room names in the
+review window. Default names can be saved immediately and edited later; blank
+names use the room's default name. Saving places the name and square footage together inside each room
+boundary and combines the label and boundary into a block. Concave and curved
+rooms use an interior center with clearance for the entire text; long names
+shrink to fit. Open boundaries use their implicit closing segment for placement
+and area, preserving the original open polyline geometry.
+
+Room blocks are non-explodable and placed on the dedicated locked layer
+`ACIES_AREALABEL_LOCKED`. These native protections remain in the DWG without
+the plugin; they can still be deliberately changed with AutoCAD's layer and
+block tools. With ACIES Commands installed and AREALABEL enabled, selecting a
+room block while AutoCAD is idle offers to reopen the review window with that
+room selected. Declining leaves it selected and does not repeat the prompt
+until a room is newly selected. Ordinary object selections and running commands
+do not prompt.
+
+Later saves update the existing block. Copied room blocks retain their names
+and groups and can be renamed independently. Legacy room polylines are migrated
+on save. Removing a room in the window restores its plain boundary and removes
+its label when saved; Cancel leaves the drawing unchanged. Groups, saved base
+points and relative room locations, and the optional `AreaLabel.json` and
+`AreaLabelGroups.json` exports remain available.
+
+Native regression checks run in an isolated AutoCAD Core Console drawing:
+
+```powershell
+.\tests\AreaLabelProbe\Run.ps1
+```
 
 ## Build and publish
 

@@ -72,7 +72,107 @@ namespace AutoCADCleanupTool
         private static bool _handlersAttached = false;
         private static dynamic _pptAppShared = null;
         private static dynamic _pptPresentationShared = null;
-        private static ObjectId _savedClayer = ObjectId.Null;
+        private static Document _embeddingDocument;
+        private static Action<Database, Document> _detachEmbeddingHandlers;
+        private static ObjectId _savedClayer;
+        private static Acies.AutoCAD.Shared.DrawingSpace _embeddingSpace;
+        private static bool _embeddingCleanupQueued;
+        private static (ObjectId Id, bool Frozen, bool Off, bool Locked) _embeddingLayer;
+
+        private static bool BeginEmbedding(Document doc, Action<Database, Document> detach)
+        {
+            if (_embeddingDocument != null)
+            {
+                doc.Editor.WriteMessage("\nAn embedding command is already running.");
+                return false;
+            }
+            _embeddingSpace = new Acies.AutoCAD.Shared.DrawingSpace(doc);
+            _savedClayer = doc.Database.Clayer;
+            _embeddingDocument = doc;
+            _detachEmbeddingHandlers = detach;
+            doc.BeginDocumentClose += EmbeddingDocumentClosing;
+            return true;
+        }
+
+        private static void EmbeddingDocumentClosing(object sender, DocumentBeginCloseEventArgs e)
+        {
+            AbortEmbedding();
+        }
+
+        private static void HandlePasteEnded(CommandEventArgs e, Action<Document> place)
+        {
+            if (!_isEmbeddingProcessActive || !string.Equals(e.GlobalCommandName, "PASTECLIP", StringComparison.OrdinalIgnoreCase))
+                return;
+            var doc = _embeddingDocument;
+            try
+            {
+                place(doc);
+            }
+            catch (System.Exception ex)
+            {
+                doc.Editor.WriteMessage($"\nEmbedding stopped: {ex.Message}");
+                AbortEmbedding();
+            }
+        }
+
+        private static void PasteInterrupted(object sender, CommandEventArgs e)
+        {
+            if (!string.Equals(e.GlobalCommandName, "PASTECLIP", StringComparison.OrdinalIgnoreCase)) return;
+            AbortEmbedding();
+        }
+
+        private static void AbortEmbedding()
+        {
+            _chainFinalizeAfterEmbed = false;
+            _isCleanSheetWorkflowActive = false;
+            _skipLayerFreezing = false;
+            try
+            {
+                WindowOrchestrator.EndPptInteraction();
+                ClosePowerPoint(_embeddingDocument.Editor);
+            }
+            finally
+            {
+                EndEmbedding(_embeddingDocument);
+            }
+        }
+
+        private static void EndEmbedding(Document doc)
+        {
+            if (doc == null || doc != _embeddingDocument) return;
+            var db = doc.Database;
+            doc.BeginDocumentClose -= EmbeddingDocumentClosing;
+            AutoCADApp.Idle -= FinalCleanupOnIdle;
+            _embeddingCleanupQueued = false;
+            _chainFinalizeAfterEmbed = false;
+            _isEmbeddingProcessActive = false;
+            _detachEmbeddingHandlers(db, doc);
+            try
+            {
+                RestoreOriginalLayer(db, _savedClayer);
+                if (!_embeddingLayer.Id.IsNull)
+                {
+                    using (var tr = db.TransactionManager.StartTransaction())
+                    {
+                        var layer = (LayerTableRecord)tr.GetObject(_embeddingLayer.Id, OpenMode.ForWrite);
+                        layer.IsFrozen = _embeddingLayer.Frozen;
+                        layer.IsOff = _embeddingLayer.Off;
+                        layer.IsLocked = _embeddingLayer.Locked;
+                        tr.Commit();
+                    }
+                }
+            }
+            finally
+            {
+                var space = _embeddingSpace;
+                _embeddingSpace = null;
+                _embeddingLayer = default;
+                _embeddingDocument = null;
+                _detachEmbeddingHandlers = null;
+                space.Dispose();
+            }
+        }
+
 
         private static readonly HashSet<ObjectId> _imageDefsToPurge = new HashSet<ObjectId>();
         internal static readonly HashSet<ObjectId> _pdfDefinitionsToDetach = new HashSet<ObjectId>();
@@ -484,6 +584,8 @@ namespace AutoCADCleanupTool
             db.ObjectAppended += Db_ObjectAppended;
             doc.CommandWillStart += Doc_CommandWillStart;
             doc.CommandEnded += Doc_CommandEnded;
+            doc.CommandCancelled += PasteInterrupted;
+            doc.CommandFailed += PasteInterrupted;
             _handlersAttached = true;
         }
 
@@ -494,6 +596,8 @@ namespace AutoCADCleanupTool
             try { db.ObjectAppended -= Db_ObjectAppended; } catch { }
             try { doc.CommandWillStart -= Doc_CommandWillStart; } catch { }
             try { doc.CommandEnded -= Doc_CommandEnded; } catch { }
+            doc.CommandCancelled -= PasteInterrupted;
+            doc.CommandFailed -= PasteInterrupted;
 
             if (_pastePointHandlerAttached)
             {
@@ -537,9 +641,7 @@ namespace AutoCADCleanupTool
                 if (doc == null || placement == null) return;
                 if (!string.Equals(doc.CommandInProgress, "PASTECLIP", StringComparison.OrdinalIgnoreCase)) return;
 
-                string x = placement.Pos.X.ToString("G17", CultureInfo.InvariantCulture);
-                string y = placement.Pos.Y.ToString("G17", CultureInfo.InvariantCulture);
-                doc.SendStringToExecute($"{x},{y}\n", true, false, false);
+                SendPastePoint(doc, placement.Pos);
             }
             finally
             {
@@ -547,15 +649,32 @@ namespace AutoCADCleanupTool
             }
         }
 
+        private static void SendPastePoint(Document doc, Point3d worldPosition)
+        {
+            // OLE PASTECLIP does not reliably accept OSNAP/WCS prefixes such as `_non *x,y,z`
+            // and stalls at "Specify insertion point:". Convert to the active UCS and send a
+            // plain 2D X,Y coordinate; the post-paste transform places the Ole2Frame in WCS.
+            Point3d point = worldPosition;
+            try
+            {
+                Matrix3d ucs = doc.Editor.CurrentUserCoordinateSystem;
+                if (!ucs.IsEqualTo(Matrix3d.Identity))
+                    point = worldPosition.TransformBy(ucs.Inverse());
+            }
+            catch { }
+
+            string x = point.X.ToString("G17", CultureInfo.InvariantCulture);
+            string y = point.Y.ToString("G17", CultureInfo.InvariantCulture);
+            doc.SendStringToExecute($"{x},{y}\n", true, false, false);
+        }
+
         private static void Doc_CommandEnded(object sender, CommandEventArgs e)
         {
-            if (!_isEmbeddingProcessActive ||
-                !string.Equals(e.GlobalCommandName, "PASTECLIP", StringComparison.OrdinalIgnoreCase))
-                return;
+            HandlePasteEnded(e, ProcessPastedPdf);
+        }
 
-            var doc = AutoCADApp.DocumentManager.MdiActiveDocument;
-            if (doc == null) return;
-
+        private static void ProcessPastedPdf(Document doc)
+        {
             var db = doc.Database;
             var ed = doc.Editor;
 
@@ -622,7 +741,7 @@ namespace AutoCADCleanupTool
 
                     try
                     {
-                        var originalEnt = tr.GetObject(target.OriginalEntityId, OpenMode.ForWrite, false) as Entity;
+                        var originalEnt = tr.GetObject(target.OriginalEntityId, OpenMode.ForWrite, false, true) as Entity;
                         if (originalEnt != null)
                         {
                             if (originalEnt is RasterImage imgEnt && !imgEnt.ImageDefId.IsNull)
@@ -800,13 +919,10 @@ namespace AutoCADCleanupTool
         // ------------------------------------------------------------------------------------
         private static void FinalCleanupOnIdle(object sender, EventArgs e)
         {
-            // Unsubscribe immediately to prevent re-entry
+            var doc = _embeddingDocument;
+            if (doc != AutoCADApp.DocumentManager.MdiActiveDocument) return;
             AutoCADApp.Idle -= FinalCleanupOnIdle;
-
-            var doc = AutoCADApp.DocumentManager.MdiActiveDocument;
-            bool shouldRun = _isEmbeddingProcessActive || _isCleanSheetWorkflowActive || _chainFinalizeAfterEmbed;
-            if (doc == null || !shouldRun)
-                return;
+            if (doc == null) return;
 
             // CRITICAL FIX: You must lock the document when modifying the Database from an Idle event.
             using (doc.LockDocument())
@@ -823,7 +939,7 @@ namespace AutoCADCleanupTool
                     _finalPastedOleForZoom = ObjectId.Null;
 
                     // 2. Detach event handlers
-                    DetachHandlersForXrefs(db, doc); // Ensure this matches your handler detachment method name
+                    _detachEmbeddingHandlers(db, doc);
 
                     // 3. Execute Database Write Operations (Safe now due to LockDocument)
                     DetachXrefs(db, ed);
@@ -834,14 +950,6 @@ namespace AutoCADCleanupTool
                     WindowOrchestrator.EndPptInteraction();
                     ClosePowerPoint(ed);
 
-                    // 5. Restore Layer
-                    try
-                    {
-                        if (!_savedClayer.IsNull && _savedClayer.IsValid)
-                            db.Clayer = _savedClayer;
-                    }
-                    catch { }
-                    _savedClayer = ObjectId.Null;
                     _skipLayerFreezing = false;
 
                     // 6. Queue Visual Updates (Regen/Zoom)
@@ -852,8 +960,8 @@ namespace AutoCADCleanupTool
                     if (_chainFinalizeAfterEmbed)
                     {
                         _chainFinalizeAfterEmbed = false;
-                        ed.WriteMessage("\nEMBEDIMAGES complete. Chaining FINALIZE and DETACHREMAININGXREFS...");
-                        doc.SendStringToExecute("_.FINALIZE _.DETACHREMAININGXREFS ", true, false, false);
+                        ed.WriteMessage("\nEMBEDIMAGES complete. Finalizing title block...");
+                        FinalizeManualTitleBlock();
                     }
 
                     if (_isCleanSheetWorkflowActive)
@@ -871,6 +979,10 @@ namespace AutoCADCleanupTool
                     _chainFinalizeAfterEmbed = false;
                     _skipLayerFreezing = false;
                     CleanupCommands.ResetStrictTitleBlockProtection();
+                }
+                finally
+                {
+                    EndEmbedding(doc);
                 }
             }
         }
@@ -1116,6 +1228,9 @@ namespace AutoCADCleanupTool
 
         private static void FinishEmbeddingRun(Document doc, Editor ed, Database db)
         {
+            if (!_isEmbeddingProcessActive && !_isCleanSheetWorkflowActive && !_chainFinalizeAfterEmbed) return;
+            if (_embeddingCleanupQueued) return;
+            _embeddingCleanupQueued = true;
             AutoCADApp.Idle += FinalCleanupOnIdle;
         }
 

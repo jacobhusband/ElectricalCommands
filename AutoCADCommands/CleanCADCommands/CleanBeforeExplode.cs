@@ -22,6 +22,7 @@ namespace AutoCADCleanupTool
             try
             {
                 // Preparation: Ensure all layers are visible and editable.
+                using var originalLayers = new TemporaryLayerAccess(db);
                 EnsureAllLayersVisibleAndUnlocked(db, ed);
 
                 // Step 1 & 2: Perform targeted cleanup of specific XREFs and blocks.

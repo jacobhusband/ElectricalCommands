@@ -127,7 +127,7 @@ namespace ElectricalCommands
         new DraftingCommandGroup("Circuiting", true, new[]
         {
           Cmd("Label Rooms", "AREALABEL",
-            "Select room polylines and name them in a review window. Room names, areas, and locations are stored on the polylines and grouped totals are exported to AreaLabel.json. Put polylines in groups such as Interior and Exterior to total their area and perimeter separately for T24 forms."),
+            "Name room polylines and create locked blocks containing the boundary, centered room name, and square footage. Select a saved block to reopen the window. Groups, base-point-relative room data, and JSON exports are retained."),
           Cmd("Remap Circuits", "CIRCUITREMAP",
             "Moves a run of circuits to a new panel or number, e.g. DP-16 to DP-36 (evens) becomes DP2-2 to DP2-22. Updates every matching label in the drawing (text, MText, attributes, leaders), including multi-pole labels like DP-16,18,20. Shows the counts and asks before changing anything. Update the panel schedule separately."),
         }),
@@ -181,7 +181,7 @@ namespace ElectricalCommands
           Cmd("Replace Text", "TEXTREPLACE",
             "Replaces the contents of the selected text with a new value you enter."),
           Cmd("Renumber Text", "TEXTINCREMENT",
-            "Renumbers selected text using a prefix and a start/end range, with an odd/even filter."),
+            "Renumbers selected text from a prefix and start number, auto-detecting odd/even and stepping up from a clicked reference point."),
           Cmd("Add To Text", "TEXTADD",
             "Adds an integer you specify to the numbers inside the selected text."),
           Cmd("Sum Lengths", "SUMLENGTHS",

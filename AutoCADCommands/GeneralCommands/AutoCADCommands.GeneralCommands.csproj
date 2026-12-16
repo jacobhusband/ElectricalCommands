@@ -19,6 +19,8 @@
 
   <ItemGroup>
     <Compile Include="*.cs" />
+    <Compile Include="..\Shared\DrawingSpace.cs" Link="Shared\DrawingSpace.cs" />
+    <Compile Include="..\Shared\ViewportCreationHelper.cs" Link="Shared\ViewportCreationHelper.cs" />
     <Compile Include="..\T24Commands\CalculateAreas.cs" Link="CalculateAreas.cs" />
   </ItemGroup>
 

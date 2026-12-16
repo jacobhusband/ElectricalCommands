@@ -20,6 +20,7 @@ namespace AutoCADCleanupTool
             var db = doc.Database;
             var ed = doc.Editor;
 
+            if (!BeginEmbedding(doc, DetachHandlers)) return;
             ed.WriteMessage("\n--- Starting EMBEDPDFS ---");
 
             // 1. Reset collections
@@ -35,14 +36,8 @@ namespace AutoCADCleanupTool
             }
             catch { /* Ignore temp cleanup errors */ }
 
-            ObjectId originalClayer = db.Clayer;
-            Matrix3d originalUcs = ed.CurrentUserCoordinateSystem;
-
             try
             {
-                ed.CurrentUserCoordinateSystem = Matrix3d.Identity;
-                _savedClayer = originalClayer;
-
                 bool preserveLayerStates = CleanupCommands.StrictTitleBlockProtectionActive;
                 EnsureSafeCurrentLayerForEmbedding(db, ed, preserveLayerStates);
 
@@ -52,7 +47,6 @@ namespace AutoCADCleanupTool
                 if (queuedCount == 0)
                 {
                     ed.WriteMessage("\nNo PDF underlays found to embed.");
-                    RestoreOriginalLayer(db, originalClayer);
                     return;
                 }
 
@@ -61,7 +55,6 @@ namespace AutoCADCleanupTool
                 if (!EnsurePowerPoint(ed))
                 {
                     ed.WriteMessage("\n[!] Failed to start or connect to PowerPoint. Aborting.");
-                    RestoreOriginalLayer(db, originalClayer);
                     return;
                 }
 
@@ -78,12 +71,12 @@ namespace AutoCADCleanupTool
             {
                 ed.WriteMessage($"\n[!] Error during PDF embedding: {ex.Message}");
                 DetachHandlers(db, doc);
-                RestoreOriginalLayer(db, originalClayer);
+                _isEmbeddingProcessActive = false;
                 _pdfsToDetach.Clear();
             }
             finally
             {
-                ed.CurrentUserCoordinateSystem = originalUcs;
+                if (!_isEmbeddingProcessActive) EndEmbedding(doc);
             }
         }
 
@@ -657,6 +650,8 @@ namespace AutoCADCleanupTool
                     {
                         targetLayerId = lt["0"];
                         var zero = (LayerTableRecord)tr.GetObject(targetLayerId, OpenMode.ForWrite);
+                        if (zero.IsFrozen || zero.IsOff || zero.IsLocked)
+                            _embeddingLayer = (targetLayerId, zero.IsFrozen, zero.IsOff, zero.IsLocked);
                         if (zero.IsFrozen) zero.IsFrozen = false;
                         if (zero.IsOff) zero.IsOff = false;
                         if (zero.IsLocked) zero.IsLocked = false;

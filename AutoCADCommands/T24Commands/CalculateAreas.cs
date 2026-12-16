@@ -46,12 +46,12 @@ namespace ElectricalCommands
           {
             MessageForAdding = "\nSelect room polylines: ",
             AllowDuplicates = false,
-            RejectObjectsOnLockedLayers = true,
+            RejectObjectsOnLockedLayers = false,
           };
           SelectionFilter filter = new SelectionFilter(
             new[]
             {
-              new TypedValue((int)DxfCode.Start, "LWPOLYLINE"),
+              new TypedValue((int)DxfCode.Start, "LWPOLYLINE,INSERT"),
             });
 
           selectionResult = ed.GetSelection(options, filter);
@@ -84,15 +84,13 @@ namespace ElectricalCommands
                 continue;
               }
 
-              Polyline polyline = transaction.GetObject(
-                objectId,
-                OpenMode.ForRead,
-                false) as Polyline;
+              Entity source = transaction.GetObject(objectId, OpenMode.ForRead, false) as Entity;
+              using Polyline polyline = AreaLabelBlockStore.ReadBoundary(source, transaction);
               if (polyline == null)
               {
                 ed.WriteMessage(
                   $"\nIgnored selected object {objectId.Handle}; it is not a " +
-                  "lightweight polyline.");
+                  "room polyline or AREALABEL block.");
                 continue;
               }
               if (polyline.NumberOfVertices < 3)
@@ -103,7 +101,7 @@ namespace ElectricalCommands
                 continue;
               }
 
-              string handleStr = polyline.Handle.ToString();
+              string handleStr = source.Handle.ToString();
               if (existingHandles.Contains(handleStr))
               {
                 continue;
@@ -116,7 +114,7 @@ namespace ElectricalCommands
               string group = string.Empty;
 
               if (RoomBoundaryMetadataStore.TryRead(
-                polyline,
+                source,
                 transaction,
                 out var existingMetadata) &&
                 !string.IsNullOrWhiteSpace(existingMetadata.Name))
@@ -152,6 +150,7 @@ namespace ElectricalCommands
 
         // Remove PickFirst grips so the naming window can show clear,
         // individually highlighted boundaries.
+        ObjectId[] initiallySelectedIds = selectionSet?.GetObjectIds() ?? new ObjectId[0];
         ed.SetImpliedSelection(new ObjectId[0]);
         List<ObjectId> highlightedBoundaryIds = new List<ObjectId>();
         string drawingDirectory = null;
@@ -173,6 +172,7 @@ namespace ElectricalCommands
           ed,
           db,
           existingBasePoint);
+        namingWindow.InitialSelection = new HashSet<ObjectId>(initiallySelectedIds);
 
         namingWindow.SelectedBoundariesChanged += selectedIds =>
         {
@@ -237,80 +237,56 @@ namespace ElectricalCommands
         using (Transaction transaction =
           doc.TransactionManager.StartTransaction())
         {
-          // Clean up metadata from polylines that were explicitly removed in the UI
+          // All entity, label and settings changes commit together, including
+          // releasing removed blocks back to their original boundary polylines.
           foreach (ObjectId removedId in namingWindow.RemovedObjectIds)
           {
-            if (removedId.IsNull || !removedId.IsValid || removedId.IsErased)
-            {
-              continue;
-            }
-
-            Polyline removedPolyline = transaction.GetObject(
-              removedId,
-              OpenMode.ForWrite,
-              false) as Polyline;
-            if (removedPolyline != null)
-            {
-              RoomBoundaryMetadataStore.Remove(removedPolyline, transaction);
-            }
+            if (removedId.IsNull || !removedId.IsValid || removedId.IsErased) continue;
+            var removed = transaction.GetObject(removedId, OpenMode.ForRead) as Entity;
+            AreaLabelBlockStore.Remove(removed, transaction);
           }
 
-          // Save metadata and settings for all active rooms
           foreach (AreaLabelRoomItem roomItem in namingWindow.Rooms)
           {
-            Polyline polyline = transaction.GetObject(
-              roomItem.ObjectId,
-              OpenMode.ForWrite,
-              false) as Polyline;
-            if (polyline == null ||
-                polyline.NumberOfVertices < 3)
+            var source = transaction.GetObject(roomItem.ObjectId, OpenMode.ForRead) as Entity;
+            using (Polyline polyline = AreaLabelBlockStore.ReadBoundary(source, transaction))
             {
-              throw new InvalidOperationException(
-                $"Room boundary {roomItem.SourceHandle} is no longer a " +
-                "valid polyline with at least three vertices.");
+              if (polyline == null || polyline.NumberOfVertices < 3)
+                throw new InvalidOperationException($"Room boundary {roomItem.SourceHandle} is no longer valid.");
+              using (var geometry = new AreaLabelGeometry(polyline))
+              {
+                roomItem.SquareFeet = polyline.Area / 144.0;
+                Point2d relativeLocation = new Point2d(
+                  geometry.Center.X - basePoint.X, geometry.Center.Y - basePoint.Y);
+                var metadata = new RoomBoundaryMetadataStore.RoomMetadata
+                {
+                  Name = roomItem.RoomName,
+                  SquareFeet = roomItem.SquareFeet,
+                  BasePoint = basePoint,
+                  RelativeLocation = relativeLocation,
+                  Group = roomItem.Group,
+                };
+                ObjectId referenceId = AreaLabelBlockStore.Save(
+                  db, transaction, source, polyline, metadata, geometry);
+                savedRooms.Add(new ElectricalDrawingSettingsStore.RoomBoundarySetting
+                {
+                  Name = roomItem.RoomName,
+                  SourceHandle = referenceId.Handle.ToString(),
+                  SquareFeet = roomItem.SquareFeet,
+                  RelativeLocation = relativeLocation,
+                  RelativeBoundary = BuildRelativeRoomBoundary(polyline, basePoint),
+                });
+              }
             }
-
-            roomItem.SquareFeet = polyline.Area / 144.0;
-            Point3d labelLocation = ResolveAreaLabelLocation(polyline);
-            Point2d relativeLocation = new Point2d(
-              labelLocation.X - basePoint.X,
-              labelLocation.Y - basePoint.Y);
-            RoomBoundaryMetadataStore.Write(
-              polyline,
-              transaction,
-              new RoomBoundaryMetadataStore.RoomMetadata
-              {
-                Name = roomItem.RoomName,
-                SquareFeet = roomItem.SquareFeet,
-                BasePoint = basePoint,
-                RelativeLocation = relativeLocation,
-                Group = roomItem.Group,
-              });
-
-            savedRooms.Add(
-              new ElectricalDrawingSettingsStore.RoomBoundarySetting
-              {
-                Name = roomItem.RoomName,
-                SourceHandle = polyline.Handle.ToString(),
-                SquareFeet = roomItem.SquareFeet,
-                RelativeLocation = relativeLocation,
-                RelativeBoundary = BuildRelativeRoomBoundary(
-                  polyline,
-                  basePoint),
-              });
           }
+          ElectricalDrawingSettingsStore.WriteRoomBoundaries(db, basePoint, savedRooms);
           transaction.Commit();
         }
 
-        ElectricalDrawingSettingsStore.WriteRoomBoundaries(
-          db,
-          basePoint,
-          savedRooms);
         ed.WriteMessage(
-          $"\nAREALABEL saved invisible metadata on {savedRooms.Count} " +
-          "room polyline(s): names, current square footage, and locations " +
-          $"relative to base point {FormatAreaLabelPoint(basePoint)}. No " +
-          "drawing text was created.");
+          $"\nAREALABEL saved {savedRooms.Count} locked room block(s) with centered names and square footage. " +
+          "Select a room block to reopen AREALABEL. " +
+          $"Room locations are relative to base point {FormatAreaLabelPoint(basePoint)}.");
         WriteAreaLabelGroupTotals(ed, namingWindow.Rooms);
         ed.SetImpliedSelection(new ObjectId[0]);
       }
@@ -326,88 +302,50 @@ namespace ElectricalCommands
       out Point3d? existingBasePoint)
     {
       existingBasePoint = null;
-      List<AreaLabelRoomItem> rooms = new List<AreaLabelRoomItem>();
-      if (!ElectricalDrawingSettingsStore.TryReadRoomBoundaries(
-        database,
-        out var savedRoomData) ||
-        savedRoomData == null ||
-        savedRoomData.Rooms == null ||
-        savedRoomData.Rooms.Count == 0)
+      var rooms = new List<AreaLabelRoomItem>();
+      ElectricalDrawingSettingsStore.TryReadRoomBoundaries(database, out var savedRoomData);
+      if (savedRoomData != null) existingBasePoint = savedRoomData.BasePoint;
+      using (Transaction transaction = database.TransactionManager.StartOpenCloseTransaction())
       {
-        return rooms;
-      }
-
-      existingBasePoint = savedRoomData.BasePoint;
-      HashSet<string> seenHandles = new HashSet<string>(
-        StringComparer.OrdinalIgnoreCase);
-
-      using (Transaction transaction =
-        database.TransactionManager.StartOpenCloseTransaction())
-      {
-        foreach (var roomSetting in savedRoomData.Rooms)
+        var candidates = new List<ObjectId>(AreaLabelBlockStore.FindRoomBlocks(database, transaction));
+        // Legacy drawings identify plain boundary polylines by handle. Managed
+        // blocks are discovered in layouts too, including copies and inserts.
+        if (savedRoomData?.Rooms != null)
+          candidates.AddRange(savedRoomData.Rooms.Select(r => ResolvePolylineByHandle(database, r.SourceHandle)));
+        foreach (ObjectId id in candidates.Distinct())
         {
-          if (string.IsNullOrWhiteSpace(roomSetting.SourceHandle))
+          if (id.IsNull || !id.IsValid || id.IsErased) continue;
+          var source = transaction.GetObject(id, OpenMode.ForRead) as Entity;
+          if (source == null) continue;
+          var owner = transaction.GetObject(source.OwnerId, OpenMode.ForRead) as BlockTableRecord;
+          if (owner == null || !owner.IsLayout) continue;
+          using (Polyline polyline = AreaLabelBlockStore.ReadBoundary(source, transaction))
           {
-            continue;
+            if (polyline == null || polyline.NumberOfVertices < 3) continue;
+            var setting = savedRoomData?.Rooms?.FirstOrDefault(r =>
+              string.Equals(r.SourceHandle, source.Handle.ToString(), StringComparison.OrdinalIgnoreCase));
+            string name = setting?.Name ?? string.Empty, group = string.Empty;
+            if (RoomBoundaryMetadataStore.TryRead(source, transaction, out var metadata))
+            {
+              name = metadata.Name;
+              group = metadata.Group;
+              if (!existingBasePoint.HasValue) existingBasePoint = metadata.BasePoint;
+            }
+            string defaultName = $"Polyline {rooms.Count + 1}";
+            rooms.Add(new AreaLabelRoomItem
+            {
+              ObjectId = id,
+              SourceLabel = defaultName,
+              SourceHandle = source.Handle.ToString(),
+              DefaultRoomName = defaultName,
+              RoomName = string.IsNullOrWhiteSpace(name) ? defaultName : name,
+              Group = group,
+              SquareFeet = polyline.Area / 144.0,
+              PerimeterFeet = CalculateAreaLabelPerimeterFeet(polyline),
+            });
           }
-
-          if (seenHandles.Contains(roomSetting.SourceHandle))
-          {
-            continue;
-          }
-
-          ObjectId polylineId = ResolvePolylineByHandle(
-            database,
-            roomSetting.SourceHandle);
-          if (polylineId.IsNull || !polylineId.IsValid || polylineId.IsErased)
-          {
-            continue;
-          }
-
-          Polyline polyline = transaction.GetObject(
-            polylineId,
-            OpenMode.ForRead,
-            false) as Polyline;
-          if (polyline == null || polyline.IsErased || polyline.NumberOfVertices < 3)
-          {
-            continue;
-          }
-
-          double squareFeet = polyline.Area / 144.0;
-          string roomName = roomSetting.Name ?? string.Empty;
-          string group = string.Empty;
-          if (RoomBoundaryMetadataStore.TryRead(
-            polyline,
-            transaction,
-            out var metadata) &&
-            !string.IsNullOrWhiteSpace(metadata.Name))
-          {
-            roomName = metadata.Name;
-            group = metadata.Group;
-          }
-
-          int roomNumber = rooms.Count + 1;
-          string defaultName = $"Polyline {roomNumber}";
-          if (string.IsNullOrWhiteSpace(roomName))
-          {
-            roomName = defaultName;
-          }
-
-          rooms.Add(new AreaLabelRoomItem
-          {
-            ObjectId = polylineId,
-            SourceLabel = defaultName,
-            SourceHandle = polyline.Handle.ToString(),
-            DefaultRoomName = defaultName,
-            RoomName = roomName,
-            SquareFeet = squareFeet,
-            PerimeterFeet = CalculateAreaLabelPerimeterFeet(polyline),
-            Group = group,
-          });
-          seenHandles.Add(roomSetting.SourceHandle);
         }
       }
-
       return rooms;
     }
 
@@ -473,18 +411,6 @@ namespace ElectricalCommands
           $"\n  {total.GroupName}: {total.Count} polyline(s), " +
           $"{total.AreaText}, {total.PerimeterText} perimeter");
       }
-    }
-
-    private static Point3d ResolveAreaLabelLocation(Polyline polyline)
-    {
-      Extents3d bounds = polyline.GeometricExtents;
-      Point3d center = new Point3d(
-        (bounds.MinPoint.X + bounds.MaxPoint.X) / 2.0,
-        (bounds.MinPoint.Y + bounds.MaxPoint.Y) / 2.0,
-        (bounds.MinPoint.Z + bounds.MaxPoint.Z) / 2.0);
-      return IsPointInside(polyline, center)
-        ? center
-        : polyline.GetPoint3dAt(0);
     }
 
     private static void SetAreaLabelBoundaryHighlight(

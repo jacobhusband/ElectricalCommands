@@ -9,7 +9,8 @@ ElectricalCommands.CleanCADCommands
 - ACIESCLEANJOB (AutoCADCommands\CleanCADCommands\CleanDrawingBatchCommand.cs:50)
 - CLEANCAD2 (AutoCADCommands\CleanCADCommands\CleanCadHeadlessCommand.cs:24)
 - CLEANPS (AutoCADCommands\CleanCADCommands\DetectPaperSpaceXrefsCommand.cs:18)
-- CLEANTBLK2 (AutoCADCommands\CleanCADCommands\CleanDrawingBatchCommand.cs:280)
+- CLEANTBLK (AutoCADCommands\CleanCADCommands\CleanCadCommand.cs:18)
+- CLEANTBLK2 (AutoCADCommands\CleanCADCommands\CleanDrawingBatchCommand.cs:301)
 - DETACHREMAININGXREFS (AutoCADCommands\CleanCADCommands\DetachSpecialXrefsCommand.cs:15)
 - EMBEDIMAGES (AutoCADCommands\CleanCADCommands\EmbedFromXrefsCommand.cs:404)
 - EMBEDPDFS (AutoCADCommands\CleanCADCommands\EmbedFromPdfCommand.cs:15)
@@ -19,7 +20,7 @@ ElectricalCommands.CleanCADCommands
 - SETTITLEBLOCK (AutoCADCommands\CleanCADCommands\ProjectTitleBlockSettingsCommand.cs:9)
 - VP2PL (AutoCADCommands\CleanCADCommands\ViewportToPolyline.cs:15)
 - VP2PLHEADLESS (AutoCADCommands\CleanCADCommands\ViewportToPolyline.cs:161)
-- ZOOMTOLASTTB (AutoCADCommands\CleanCADCommands\CleanCadCommand.cs:18)
+- ZOOMTOLASTTB (AutoCADCommands\CleanCADCommands\CleanCadCommand.cs:64)
 
 ElectricalCommands.ControlScheduleCommands
 

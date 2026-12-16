@@ -167,6 +167,7 @@ namespace ElectricalCommands
     private bool _syncingGroupSelection;
 
     internal ObservableCollection<AreaLabelRoomItem> Rooms => _rooms;
+    internal HashSet<ObjectId> InitialSelection { get; set; } = new HashSet<ObjectId>();
     internal HashSet<ObjectId> RemovedObjectIds { get; } = new HashSet<ObjectId>();
 
     // Suggestions for the group pickers; groups already on the polylines are added.
@@ -385,8 +386,10 @@ namespace ElectricalCommands
       UpdateRoomSummary();
       if (_rooms.Count > 0)
       {
-        RoomsDataGrid.SelectedIndex = 0;
-        RoomsDataGrid.ScrollIntoView(_rooms[0]);
+        foreach (AreaLabelRoomItem room in _rooms.Where(r => InitialSelection.Contains(r.ObjectId)))
+          RoomsDataGrid.SelectedItems.Add(room);
+        if (RoomsDataGrid.SelectedItems.Count == 0) RoomsDataGrid.SelectedIndex = 0;
+        RoomsDataGrid.ScrollIntoView(RoomsDataGrid.SelectedItem);
       }
     }
 
@@ -550,14 +553,14 @@ namespace ElectricalCommands
       {
         BasePointTextBlock.Text =
           $"Base point: {GeneralCommands.FormatAreaLabelPoint(BasePoint.Value)}. " +
-          "No drawing text will be created.";
+          "Save creates centered room labels in locked blocks.";
         BasePointButton.Content = "Change Base Point";
       }
       else
       {
         BasePointTextBlock.Text =
           "The base point will be requested after this review unless you set it here. " +
-          "No drawing text will be created.";
+          "Save creates centered room labels in locked blocks.";
         BasePointButton.Content = "Set Base Point";
       }
     }
@@ -630,12 +633,12 @@ namespace ElectricalCommands
         {
           MessageForAdding = "\nSelect additional room polylines: ",
           AllowDuplicates = false,
-          RejectObjectsOnLockedLayers = true,
+          RejectObjectsOnLockedLayers = false,
         };
         SelectionFilter filter = new SelectionFilter(
           new[]
           {
-            new TypedValue((int)DxfCode.Start, "LWPOLYLINE"),
+            new TypedValue((int)DxfCode.Start, "LWPOLYLINE,INSERT"),
           });
 
         PromptSelectionResult selectionResult = _editor.GetSelection(options, filter);
@@ -668,14 +671,12 @@ namespace ElectricalCommands
               continue;
             }
 
-            Polyline polyline = transaction.GetObject(
-              objectId,
-              OpenMode.ForRead,
-              false) as Polyline;
+            Entity source = transaction.GetObject(objectId, OpenMode.ForRead, false) as Entity;
+            using Polyline polyline = AreaLabelBlockStore.ReadBoundary(source, transaction);
             if (polyline == null)
             {
               _editor.WriteMessage(
-                $"\nIgnored object {objectId.Handle}; it is not a lightweight polyline.");
+                $"\nIgnored object {objectId.Handle}; it is not a room polyline or AREALABEL block.");
               continue;
             }
             if (polyline.NumberOfVertices < 3)
@@ -685,7 +686,7 @@ namespace ElectricalCommands
               continue;
             }
 
-            string handleStr = polyline.Handle.ToString();
+            string handleStr = source.Handle.ToString();
             if (existingHandles.Contains(handleStr))
             {
               continue;
@@ -698,7 +699,7 @@ namespace ElectricalCommands
             string group = string.Empty;
 
             if (RoomBoundaryMetadataStore.TryRead(
-              polyline,
+              source,
               transaction,
               out var existingMetadata))
             {
@@ -947,36 +948,19 @@ namespace ElectricalCommands
       RoomsDataGrid.CommitEdit(DataGridEditingUnit.Cell, true);
       RoomsDataGrid.CommitEdit(DataGridEditingUnit.Row, true);
 
-      if (_rooms.Count == 0)
+      if (_rooms.Count == 0 && RemovedObjectIds.Count == 0)
       {
         StatusTextBlock.Text = "No room polylines to save. Add at least one polyline before saving.";
         StatusTextBlock.Foreground = Brushes.Firebrick;
         return;
       }
 
-      List<AreaLabelRoomItem> missingNames = _rooms
-        .Where(room =>
-          string.IsNullOrWhiteSpace(room.RoomName) ||
-          string.Equals(
-            NormalizeRoomName(room.RoomName),
-            NormalizeRoomName(room.DefaultRoomName),
-            StringComparison.OrdinalIgnoreCase))
-        .ToList();
-      if (missingNames.Count > 0)
-      {
-        AreaLabelRoomItem firstMissing = missingNames[0];
-        RoomsDataGrid.SelectedItem = firstMissing;
-        RoomsDataGrid.ScrollIntoView(firstMissing);
-        StatusTextBlock.Text =
-          $"Rename all room placeholders before saving. " +
-          $"{missingNames.Count} room(s) still need names.";
-        StatusTextBlock.Foreground = Brushes.Firebrick;
-        return;
-      }
-
       foreach (AreaLabelRoomItem room in _rooms)
       {
-        room.RoomName = NormalizeRoomName(room.RoomName);
+        // Keep a valid saved label even when naming is deferred or a cell is cleared.
+        room.RoomName = NormalizeRoomName(string.IsNullOrWhiteSpace(room.RoomName)
+          ? room.DefaultRoomName
+          : room.RoomName);
         room.Group = AreaLabelGroupTotal.NormalizeGroupName(room.Group);
       }
 

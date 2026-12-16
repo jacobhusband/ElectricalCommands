@@ -20,7 +20,7 @@ try {
   $scenarios = @('East', 'West', 'North', 'South', 'Circle', 'Ucs', 'EighthScale', 'Level', 'Above', 'OverlapRetry', 'MissingScale', 'Blank', 'Cancel', 'Undo')
   $reportPath = Join-Path $output ('report-' + [guid]::NewGuid().ToString('N') + '.txt')
   $env:ACIES_TXTL_REPORT = $reportPath
-  $commands = @('FILEDIA', '0', 'SECURELOAD', '0', '_NETLOAD', ('"' + $assembly + '"'), '_NETLOAD', ('"' + $probe + '"'))
+  $commands = @('SECURELOAD', '0', '_NETLOAD', ('"' + $assembly + '"'), '_NETLOAD', ('"' + $probe + '"'))
   foreach ($scenario in $scenarios) {
     $commands += @('TXTLFIXTURE', $scenario, 'TXTL')
     if ($scenario -ne 'MissingScale') {

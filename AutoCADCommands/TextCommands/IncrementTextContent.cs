@@ -20,51 +20,89 @@ namespace ElectricalCommands
 
       try
       {
-        // Get user inputs
-        string prefix = ed.GetString("\nEnter prefix (e.g., HP-): ").StringResult;
-        int startNum = Convert.ToInt32(ed.GetString("\nEnter start number: ").StringResult);
-        int endNum = Convert.ToInt32(ed.GetString("\nEnter end number: ").StringResult);
-        string oddEven = ed.GetString("\nEnter 'O' for odd or 'E' for even: ").StringResult.ToUpper();
-
-        // Handle selection
+        // Handle selection (use PickFirst if present, otherwise prompt)
         SelectionSet sset;
         PromptSelectionResult selRes = ed.SelectImplied();
-        if (selRes.Status == PromptStatus.OK)
+        if (selRes.Status == PromptStatus.OK && selRes.Value != null && selRes.Value.Count > 0)
         {
-          // Use the PickFirst selection
           sset = selRes.Value;
         }
         else
         {
-          // If no PickFirst selection, prompt for selection
-          PromptSelectionOptions pso = new PromptSelectionOptions();
-          pso.MessageForAdding = "\nSelect MText and DBText objects: ";
+          PromptSelectionOptions pso = new PromptSelectionOptions
+          {
+            MessageForAdding = "\nSelect MText and DBText objects: "
+          };
           TypedValue[] filterList = new TypedValue[]
           {
-                new TypedValue((int)DxfCode.Start, "TEXT,MTEXT")
+            new TypedValue((int)DxfCode.Start, "TEXT,MTEXT")
           };
           SelectionFilter filter = new SelectionFilter(filterList);
           selRes = ed.GetSelection(pso, filter);
-          if (selRes.Status != PromptStatus.OK)
+          if (selRes.Status != PromptStatus.OK || selRes.Value == null)
             return;
           sset = selRes.Value;
         }
 
-        // Get point from user
-        PromptPointResult ppr = ed.GetPoint("\nSelect a reference point: ");
-        if (ppr.Status != PromptStatus.OK) return;
-        Point3d selectedPoint = ppr.Value;
+        // Filter for TEXT and MTEXT objects before asking for inputs
+        ObjectId[] textIds;
+        using (Transaction tr = db.TransactionManager.StartTransaction())
+        {
+          textIds = sset.GetObjectIds()
+            .Where(id =>
+            {
+              DBObject obj = tr.GetObject(id, OpenMode.ForRead);
+              return obj is MText || obj is DBText;
+            })
+            .ToArray();
+          tr.Commit();
+        }
 
-        // Collect selected MText and DBText objects
+        if (textIds.Length == 0)
+        {
+          ed.WriteMessage("\nNo text objects selected.");
+          return;
+        }
+
+        // Get prefix (optional - press Enter/Space for none)
+        PromptStringOptions prefixOpts = new PromptStringOptions("\nEnter prefix (e.g., HP-) [Enter for none]: ")
+        {
+          AllowSpaces = false
+        };
+        PromptResult prefixRes = ed.GetString(prefixOpts);
+        if (prefixRes.Status != PromptStatus.OK)
+          return;
+        string prefix = prefixRes.StringResult ?? string.Empty;
+
+        // Get starting number and automatically detect odd or even parity from it
+        PromptIntegerOptions startOpts = new PromptIntegerOptions("\nEnter start number: ")
+        {
+          AllowNone = false
+        };
+        PromptIntegerResult startRes = ed.GetInteger(startOpts);
+        if (startRes.Status != PromptStatus.OK)
+          return;
+        int startNum = startRes.Value;
+
+        string parity = IsEven(startNum) ? "even" : "odd";
+        ed.WriteMessage($"\nDetected {parity} numbering starting at {prefix}{startNum} (+2 per object).");
+
+        // Ask for reference point click
+        PromptPointResult ppr = ed.GetPoint("\nSelect a reference point: ");
+        if (ppr.Status != PromptStatus.OK)
+          return;
+        Point3d selectedPoint = ppr.Value.TransformBy(ed.CurrentUserCoordinateSystem);
+
+        // Collect selected MText and DBText objects sorted by distance from the clicked point
         List<(Entity entity, double distance)> textObjects = new List<(Entity, double)>();
         using (Transaction tr = db.TransactionManager.StartTransaction())
         {
-          foreach (ObjectId objId in sset.GetObjectIds())
+          foreach (ObjectId objId in textIds)
           {
             Entity ent = tr.GetObject(objId, OpenMode.ForRead) as Entity;
             if (ent is MText || ent is DBText)
             {
-              double dist = ent.GeometricExtents.MinPoint.DistanceTo(selectedPoint);
+              double dist = GetTextAnchorPoint(ent).DistanceTo(selectedPoint);
               textObjects.Add((ent, dist));
             }
           }
@@ -72,7 +110,7 @@ namespace ElectricalCommands
           // Sort objects by distance
           textObjects = textObjects.OrderBy(x => x.distance).ToList();
 
-          // Update text objects
+          // Update text objects, incrementing upward while keeping the detected odd/even parity
           int currentNum = startNum;
           foreach (var (ent, _) in textObjects)
           {
@@ -87,30 +125,48 @@ namespace ElectricalCommands
               dbtext.TextString = newText;
             }
 
-            if (currentNum < endNum)
-            {
-              do
-              {
-                currentNum++;
-              } while ((oddEven == "O" && currentNum % 2 == 0) || (oddEven == "E" && currentNum % 2 != 0));
-              if (currentNum > endNum)
-              {
-                currentNum = endNum;
-              }
-            }
+            currentNum += 2;
           }
 
           tr.Commit();
         }
 
-        ed.WriteMessage($"\nTEXTINCREMENT completed successfully. Modified {textObjects.Count} text object(s).");
+        int finalNum = startNum + (textObjects.Count - 1) * 2;
+        ed.WriteMessage($"\nTEXTINCREMENT completed successfully. Modified {textObjects.Count} text object(s) ({prefix}{startNum} to {prefix}{finalNum}, {parity}).");
 
         // Clear the PickFirst selection set
-        ed.SetImpliedSelection(new ObjectId[0]);
+        ed.SetImpliedSelection(Array.Empty<ObjectId>());
       }
       catch (System.Exception ex)
       {
         ed.WriteMessage($"\nError: {ex.Message}");
+      }
+    }
+
+    private static bool IsEven(int value)
+    {
+      return value % 2 == 0;
+    }
+
+    private static Point3d GetTextAnchorPoint(Entity ent)
+    {
+      try
+      {
+        return ent.GeometricExtents.MinPoint;
+      }
+      catch
+      {
+        if (ent is MText mtext)
+        {
+          return mtext.Location;
+        }
+
+        if (ent is DBText dbtext)
+        {
+          return dbtext.Position;
+        }
+
+        return Point3d.Origin;
       }
     }
   }

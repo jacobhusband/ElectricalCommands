@@ -247,6 +247,259 @@ namespace AutoCADCleanupTool
             return false;
         }
 
+        internal static int ShrinkOutsideMTextsBeforePrune(
+            Database db,
+            ObjectId spaceId,
+            Func<Point2d, bool> isOriginInsideKeepBoundary,
+            Func<Extents3d, bool> intersectsKeepArea,
+            Editor ed = null)
+        {
+            if (db == null || spaceId.IsNull || isOriginInsideKeepBoundary == null || intersectsKeepArea == null)
+                return 0;
+
+            int shrunkCount = 0;
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var space = tr.GetObject(spaceId, OpenMode.ForRead) as BlockTableRecord;
+                if (space == null)
+                {
+                    tr.Commit();
+                    return 0;
+                }
+
+                var layersToRelock = new HashSet<ObjectId>();
+                try
+                {
+                    foreach (ObjectId id in space)
+                    {
+                        if (!id.IsValid || id.IsErased || SimplerCommands.IsProtectedEmbeddedOle(id))
+                            continue;
+
+                        var mt = tr.GetObject(id, OpenMode.ForRead, false) as MText;
+                        if (mt == null || mt.IsErased)
+                            continue;
+
+                        var origin = new Point2d(mt.Location.X, mt.Location.Y);
+                        if (isOriginInsideKeepBoundary(origin))
+                            continue;
+
+                        if (mt.ColumnType == ColumnType.NoColumns && mt.Width == 0.0 && mt.Height == 0.0)
+                            continue;
+
+                        Extents3d? initialExt = TryGetExtents(mt);
+                        if (!initialExt.HasValue || !intersectsKeepArea(initialExt.Value))
+                            continue;
+
+                        var layer = tr.GetObject(mt.LayerId, OpenMode.ForRead, false) as LayerTableRecord;
+                        if (layer != null && layer.IsLocked)
+                        {
+                            layer.UpgradeOpen();
+                            layer.IsLocked = false;
+                            layersToRelock.Add(layer.ObjectId);
+                        }
+
+                        mt.UpgradeOpen();
+                        var snapshot = MTextBoxSnapshot.Capture(mt);
+
+                        TryReduceMTextBox(mt, 0.0, 0.0);
+                        Extents3d? shrunkExt = TryGetExtents(mt);
+                        if (shrunkExt.HasValue && !intersectsKeepArea(shrunkExt.Value))
+                        {
+                            shrunkCount++;
+                            continue;
+                        }
+
+                        // If setting Width=0 unwrapped a multi-line note across the boundary,
+                        // keep it wrapped at its pre-existing ActualWidth when narrower than Width.
+                        if (snapshot.Width > 0.0 && snapshot.ActualWidth > 0.0 && snapshot.ActualWidth < snapshot.Width)
+                        {
+                            TryReduceMTextBox(mt, snapshot.ActualWidth, 0.0);
+                            Extents3d? wrappedExt = TryGetExtents(mt);
+                            if (wrappedExt.HasValue && !intersectsKeepArea(wrappedExt.Value))
+                            {
+                                shrunkCount++;
+                                continue;
+                            }
+                        }
+
+                        snapshot.Restore(mt);
+                    }
+                }
+                finally
+                {
+                    foreach (var layerId in layersToRelock)
+                    {
+                        var layer = tr.GetObject(layerId, OpenMode.ForWrite, false) as LayerTableRecord;
+                        if (layer != null)
+                            layer.IsLocked = true;
+                    }
+                }
+
+                tr.Commit();
+            }
+
+            if (shrunkCount > 0)
+            {
+                ed?.WriteMessage($"\nReduced width/height on {shrunkCount} outside MText entit(ies) before pruning.");
+            }
+
+            return shrunkCount;
+        }
+
+        private static readonly double[] _smallestMTextBoxFallbacks = { 0.0, 1e-6, 1e-4, 1e-3, 1e-2 };
+
+        private static void TryReduceMTextBox(MText mt, double targetWidth, double targetHeight)
+        {
+            if (mt.ColumnType != ColumnType.NoColumns)
+            {
+                try { mt.ColumnType = ColumnType.NoColumns; }
+                catch (Autodesk.AutoCAD.Runtime.Exception) { }
+            }
+
+            TrySetMTextDimension(value => mt.Width = value, targetWidth);
+            TrySetMTextDimension(value => mt.Height = value, targetHeight);
+        }
+
+        private static void TrySetMTextDimension(Action<double> setter, double preferred)
+        {
+            if (preferred > 0.0)
+            {
+                try
+                {
+                    setter(preferred);
+                    return;
+                }
+                catch (Autodesk.AutoCAD.Runtime.Exception) { }
+            }
+
+            foreach (double candidate in _smallestMTextBoxFallbacks)
+            {
+                try
+                {
+                    setter(candidate);
+                    return;
+                }
+                catch (Autodesk.AutoCAD.Runtime.Exception) { }
+            }
+        }
+
+        private sealed class MTextBoxSnapshot
+        {
+            private readonly ColumnType _columnType;
+            private readonly double _width;
+            private readonly double _height;
+            private readonly double _actualWidth;
+            private readonly double _columnWidth;
+            private readonly double _columnGutterWidth;
+            private readonly int _columnCount;
+            private readonly bool _columnAutoHeight;
+            private readonly double[] _columnHeights;
+
+            internal double Width => _width;
+            internal double ActualWidth => _actualWidth;
+
+            private MTextBoxSnapshot(
+                ColumnType columnType,
+                double width,
+                double height,
+                double actualWidth,
+                double columnWidth,
+                double columnGutterWidth,
+                int columnCount,
+                bool columnAutoHeight,
+                double[] columnHeights)
+            {
+                _columnType = columnType;
+                _width = width;
+                _height = height;
+                _actualWidth = actualWidth;
+                _columnWidth = columnWidth;
+                _columnGutterWidth = columnGutterWidth;
+                _columnCount = columnCount;
+                _columnAutoHeight = columnAutoHeight;
+                _columnHeights = columnHeights;
+            }
+
+            internal static MTextBoxSnapshot Capture(MText mt)
+            {
+                ColumnType columnType = mt.ColumnType;
+                double columnWidth = 0.0;
+                double columnGutterWidth = 0.0;
+                int columnCount = 0;
+                bool columnAutoHeight = false;
+                double[] columnHeights = null;
+
+                if (columnType != ColumnType.NoColumns)
+                {
+                    try { columnWidth = mt.ColumnWidth; } catch { }
+                    try { columnGutterWidth = mt.ColumnGutterWidth; } catch { }
+                    try { columnCount = mt.ColumnCount; } catch { }
+                    if (columnType == ColumnType.DynamicColumns)
+                    {
+                        try { columnAutoHeight = mt.ColumnAutoHeight; } catch { }
+                    }
+                    if (columnCount > 0 && (columnType == ColumnType.StaticColumns || !columnAutoHeight))
+                    {
+                        columnHeights = new double[columnCount];
+                        for (int i = 0; i < columnCount; i++)
+                        {
+                            try { columnHeights[i] = mt.GetColumnHeight(i); } catch { }
+                        }
+                    }
+                }
+
+                return new MTextBoxSnapshot(
+                    columnType,
+                    mt.Width,
+                    mt.Height,
+                    mt.ActualWidth,
+                    columnWidth,
+                    columnGutterWidth,
+                    columnCount,
+                    columnAutoHeight,
+                    columnHeights);
+            }
+
+            internal void Restore(MText mt)
+            {
+                try
+                {
+                    if (_columnType == ColumnType.NoColumns)
+                    {
+                        if (mt.ColumnType != ColumnType.NoColumns)
+                            mt.ColumnType = ColumnType.NoColumns;
+                        mt.Width = _width;
+                        mt.Height = _height;
+                    }
+                    else if (_columnType == ColumnType.DynamicColumns)
+                    {
+                        mt.SetDynamicColumns(_columnWidth, _columnGutterWidth, _columnAutoHeight);
+                        if (!_columnAutoHeight && _columnHeights != null)
+                        {
+                            int count = Math.Min(_columnHeights.Length, mt.ColumnCount);
+                            for (int i = 0; i < count; i++)
+                            {
+                                try { mt.SetColumnHeight(i, _columnHeights[i]); } catch { }
+                            }
+                        }
+                    }
+                    else if (_columnType == ColumnType.StaticColumns)
+                    {
+                        mt.SetStaticColumns(_columnWidth, _columnGutterWidth, Math.Max(1, _columnCount));
+                        if (_columnHeights != null)
+                        {
+                            int count = Math.Min(_columnHeights.Length, mt.ColumnCount);
+                            for (int i = 0; i < count; i++)
+                            {
+                                try { mt.SetColumnHeight(i, _columnHeights[i]); } catch { }
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+        }
+
         private static Extents3d? TryGetExtents(Entity ent)
         {
             try { return ent.GeometricExtents; }

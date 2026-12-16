@@ -34,6 +34,7 @@ namespace AutoCADCleanupTool
             Database db = doc.Database;
             Editor ed = doc.Editor;
 
+            using var originalSpace = headless ? null : new Acies.AutoCAD.Shared.DrawingSpace(doc);
             if (!headless)
             {
                 ed.Regen();
@@ -303,6 +304,18 @@ namespace AutoCADCleanupTool
                     }
 
                     Extents3d expanded = ExpandExtents(target.Entry.Extents.Value, 0.01);
+                    Point3d[] boundaryCorners = target.Entry.Footprint ?? BuildRectangleFromExtents(target.Entry.Extents.Value);
+                    Point3dCollection boundaryPolygon = boundaryCorners != null && boundaryCorners.Length >= 3
+                        ? new Point3dCollection(boundaryCorners)
+                        : null;
+                    ShrinkOutsideMTextsBeforePrune(
+                        db,
+                        layoutBtrId,
+                        origin => boundaryPolygon != null
+                            ? PointInPolygonXY(origin, boundaryPolygon)
+                            : PointInExtents2D(new Point3d(origin.X, origin.Y, 0.0), target.Entry.Extents.Value),
+                        ext => ExtentsIntersectsXY(expanded, ext, includeTouch: true),
+                        ed);
 
                     var keepIds = new HashSet<ObjectId>();
                     if (target.Entry.BlockReferenceId != ObjectId.Null)

@@ -27,6 +27,15 @@ namespace ElectricalCommands
           return;
         }
 
+        try
+        {
+          AreaLabelSelection.Start();
+        }
+        catch
+        {
+          // Selection prompts are optional and must not prevent the palette.
+        }
+
         // The checkbox at the bottom of the palette turns this off.
         if (!DraftingPaletteSettings.ReadShowAtStartup())
         {
@@ -43,6 +52,7 @@ namespace ElectricalCommands
 
     public void Terminate()
     {
+      AreaLabelSelection.Stop();
     }
 
     // Kept separate so the AutoCAD UI types are only touched inside Initialize's try.

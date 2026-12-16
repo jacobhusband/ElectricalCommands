@@ -5,7 +5,7 @@
     "LAYRED": "Sets selected layer, region entities, or XREF-related layers to red based on the chosen mode.",
     "LAYGREEN": "Sets all layers belonging to a selected XREF and its nested XREFs to green.",
     "NEWLAYER": "Creates a layer from a name and color number (default 7) and makes it current; an existing layer is just made current.",
-    "AREALABEL": "Reviews selected open or closed polylines in a room-naming window with drawing highlights, exports grouped room totals to AreaLabel.json, and stores invisible room names, areas, and base-point-relative locations directly on polylines for RC. Polylines can be put in groups (such as INTERIOR and EXTERIOR) to show separate total area and perimeter for T24 forms; group totals export to AreaLabelGroups.json. Later runs open the window directly with the saved base point, which can be changed from the window.",
+    "AREALABEL": "Names room polylines in a review window and creates a block containing the boundary plus an interior-centered room name and square footage. Text shrinks to fit concave or curved rooms. Blocks are non-explodable and placed on ACIES_AREALABEL_LOCKED, a locked layer. Selecting a saved block offers to reopen AREALABEL when installed and enabled. Saved labels update in place; removing a room restores its plain boundary on save. Existing polyline room data, groups, base-point-relative locations, and JSON exports are preserved.",
     "CHECKLIST": "Opens the project checklist window to guide drafting/design actions, with shared progress state saved to the drawing's project folder.",
     "CHECKLISTS": "Alias for CHECKLIST.",
     "PROJECTCHECKLIST": "Opens the project checklist window with shared completion state for the drawing's folder.",

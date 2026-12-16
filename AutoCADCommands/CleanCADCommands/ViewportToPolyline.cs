@@ -20,6 +20,7 @@ namespace AutoCADCleanupTool
             var db = doc.Database;
             var ed = doc.Editor;
 
+            using var originalSpace = new Acies.AutoCAD.Shared.DrawingSpace(doc);
             try
             {
                 using (doc.LockDocument())
@@ -121,6 +122,13 @@ namespace AutoCADCleanupTool
                         return;
                     }
 
+                    ShrinkOutsideMTextsBeforePrune(
+                        db,
+                        msId,
+                        origin => regions.Any(region => PointInPolygonXY(origin, region.Polygon)),
+                        ext => regions.Any(region => ExtentsIntersectsPolygonXY(ext, region.Polygon)),
+                        ed);
+
                     if (!SwitchToTrueModelSpaceView(db, ed))
                     {
                         ed.WriteMessage("\nVP2PL: Could not activate the Model tab. Aborting before modelspace cleanup.");
@@ -203,6 +211,13 @@ namespace AutoCADCleanupTool
                     }
 
                     ObjectId modelSpaceId = SymbolUtilityServices.GetBlockModelSpaceId(db);
+                    ShrinkOutsideMTextsBeforePrune(
+                        db,
+                        modelSpaceId,
+                        origin => regions.Any(region => PointInPolygonXY(origin, region.Polygon)),
+                        ext => regions.Any(region => ExtentsIntersectsPolygonXY(ext, region.Polygon)),
+                        ed);
+
                     var keepIds = new HashSet<ObjectId>();
                     int intersectingCount;
                     int missingExtentsCount;

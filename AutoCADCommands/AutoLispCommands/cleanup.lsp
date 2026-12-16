@@ -1,8 +1,4 @@
-(defun c:CLEANUP (/ oldCMDECHO)
-  ;; Remember current command echo setting, then turn it off:
-  (setq oldCMDECHO (getvar "CMDECHO"))
-  (setvar "CMDECHO" 0)
-
+(defun c:CLEANUP ()
   ;; Use SETBYLAYER on everything in the current space
   ;;   "Y"  => Change ByBlock to ByLayer?
   ;;   "Y"  => Include blocks?
@@ -15,7 +11,5 @@
   ;; Audit the drawing; "Yes" to fix errors
   (command "_.AUDIT" "Y")
 
-  ;; Restore command echo setting:
-  (setvar "CMDECHO" oldCMDECHO)
   (princ)
 )

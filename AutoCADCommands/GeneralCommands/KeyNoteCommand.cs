@@ -79,7 +79,6 @@ namespace ElectricalCommands
           return;
         }
         string ratioScale = FormatRatio(scaleDenom);
-        TrySetCannoscale(ratioScale);
         ed.WriteMessage($"\nUsing viewport scale: {ratioScale} (BR scale factor: {scaleDenom})");
       }
       else
@@ -398,18 +397,6 @@ namespace ElectricalCommands
       return $"1:{scaleDenom.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}";
     }
 
-    private static bool TrySetCannoscale(string ratio)
-    {
-      try
-      {
-        Application.SetSystemVariable("CANNOSCALE", ratio);
-        return true;
-      }
-      catch
-      {
-        return false;
-      }
-    }
     private static void DumpKnBlockDiagnostics(Database db, Editor ed)
     {
       using (Transaction tr = db.TransactionManager.StartTransaction())

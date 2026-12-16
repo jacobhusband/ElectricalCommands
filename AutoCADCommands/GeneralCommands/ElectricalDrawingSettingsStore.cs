@@ -442,7 +442,7 @@ namespace ElectricalCommands
           Convert.ToDouble(values[valueIndex++].Value),
           Convert.ToDouble(values[valueIndex++].Value));
         int roomCount = Convert.ToInt32(values[valueIndex++].Value);
-        if (roomCount < 1)
+        if (roomCount < 0)
         {
           return false;
         }

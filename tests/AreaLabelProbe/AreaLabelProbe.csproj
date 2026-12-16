@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><AssemblyName>Acies.AreaLabelProbe</AssemblyName></PropertyGroup>
+  <ItemGroup><Compile Include="Probe.cs" /></ItemGroup>
+</Project>

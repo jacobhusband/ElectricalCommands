@@ -17,6 +17,7 @@ namespace AutoCADCleanupTool
             public string FloorShell { get; set; }
             public string ShellLinkName { get; set; }
             public bool ReverseShellLink { get; set; }
+            public Dictionary<string, string> PlanDependencies { get; set; }
             public bool StyleBackground { get; set; }
             public bool RegionPreview { get; set; }
             public string ScopeBase {get;set;}
@@ -54,6 +55,10 @@ namespace AutoCADCleanupTool
             public double MaxViewportHeight { get; set; }
             public List<SetupXrefSpec> Xrefs { get; set; }
             public SetupViewportSpec ExactViewport { get; set; }
+            public SetupViewportSpec SecondViewport { get; set; }
+            public string SecondViewTitle { get; set; }
+            public double PlanDivider { get; set; }
+            public double ColumnBreak { get; set; }
             public SetupExtentsSpec RegionExtents { get; set; }
             public SetupAnchorSpec SheetNumberAnchor { get; set; }
             public SetupAnchorSpec SheetTitleAnchor { get; set; }
@@ -126,10 +131,72 @@ namespace AutoCADCleanupTool
                 }
                 catch (Exception ex)
                 {
-                    results.Add(new { file = path, error = ex.Message });
+                    // Broken paper-space objects need not prevent model reference recovery.
+                    string[] planLinks = Array.Empty<string>();
+                    var viewports = new List<object>();
+                    try
+                    {
+                        using (var modelDb = new Database(false, true))
+                        {
+                            modelDb.ReadDwgFile(path, FileOpenMode.OpenForReadAndAllShare, true, "");
+                            planLinks = PlanLinks(modelDb).Values.ToArray();
+                            RecoverPlanViews(modelDb, viewports);
+                        }
+                    }
+                    catch (Exception) { /* Preserve the original inspection failure. */ }
+                    results.Add(new { file = path, error = ex.Message, planLinks, viewports });
                 }
             }
             return new { files = results };
+        }
+
+        private static object DescribePlanViewport(Layout lay, Viewport vp)
+        {
+            return new
+                                {
+                layout = lay.LayoutName,
+                centerX = Math.Round(vp.CenterPoint.X, 4),
+                centerY = Math.Round(vp.CenterPoint.Y, 4),
+                width = Math.Round(vp.Width, 4),
+                height = Math.Round(vp.Height, 4),
+                viewTargetX = Math.Round(vp.ViewTarget.X, 4),
+                viewTargetY = Math.Round(vp.ViewTarget.Y, 4),
+                viewCenterX = Math.Round(vp.ViewCenter.X, 4),
+                viewCenterY = Math.Round(vp.ViewCenter.Y, 4),
+                viewHeight = Math.Round(vp.ViewHeight, 4),
+                customScale = vp.CustomScale,
+                twistAngle = vp.TwistAngle,
+                scaleLabel = ViewportCreationHelper.FormatScaleLabel(vp.CustomScale, compact: true)
+                                };
+        }
+
+        // An erased image, attribute or titleblock may have interrupted full
+        // inspection. Read only viewport records and retain the inspection error.
+        private static void RecoverPlanViews(Database db, List<object> views)
+        {
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var layouts = (DBDictionary)tr.GetObject(db.LayoutDictionaryId, OpenMode.ForRead);
+                foreach (DBDictionaryEntry entry in layouts)
+                {
+                    var lay = (Layout)tr.GetObject(entry.Value, OpenMode.ForRead);
+                    if (lay.ModelType) continue;
+                    var paper = (BlockTableRecord)tr.GetObject(lay.BlockTableRecordId, OpenMode.ForRead);
+                    foreach (ObjectId id in paper)
+                    {
+                        try
+                        {
+                            if (id.IsErased || !(tr.GetObject(id, OpenMode.ForRead) is Viewport vp)) continue;
+                            if (vp.Number == 1 || vp.Width <= 1 || vp.Height <= 1 ||
+                                vp.Width > 50 || vp.Height > 44 || vp.CustomScale <= 0 ||
+                                (vp.Number < 1 && Math.Abs(vp.CustomScale - 1) < 1e-8 && !vp.Locked)) continue;
+                            views.Add(DescribePlanViewport(lay, vp));
+                        }
+                        catch (Autodesk.AutoCAD.Runtime.Exception) { continue; }
+                    }
+                }
+                tr.Commit();
+            }
         }
 
         private static object InspectSingleArchDwg(string filePath)
@@ -266,22 +333,7 @@ namespace AutoCADCleanupTool
                                     primaryVpArea = area;
                                     primaryVp = vp;
                                 }
-                                viewports.Add(new
-                                {
-                                    layout = lay.LayoutName,
-                                    centerX = Math.Round(vp.CenterPoint.X, 4),
-                                    centerY = Math.Round(vp.CenterPoint.Y, 4),
-                                    width = Math.Round(vp.Width, 4),
-                                    height = Math.Round(vp.Height, 4),
-                                    viewTargetX = Math.Round(vp.ViewTarget.X, 4),
-                                    viewTargetY = Math.Round(vp.ViewTarget.Y, 4),
-                                    viewCenterX = Math.Round(vp.ViewCenter.X, 4),
-                                    viewCenterY = Math.Round(vp.ViewCenter.Y, 4),
-                                    viewHeight = Math.Round(vp.ViewHeight, 4),
-                                    customScale = vp.CustomScale,
-                                    twistAngle = vp.TwistAngle,
-                                    scaleLabel = ViewportCreationHelper.FormatScaleLabel(vp.CustomScale, compact: true)
-                                });
+                                viewports.Add(DescribePlanViewport(lay, vp));
                             }
                             else if (ent is BlockReference br)
                             {
@@ -441,6 +493,7 @@ namespace AutoCADCleanupTool
                 return new
                 {
                     file = filePath,
+                    planLinks = PlanLinks(sideDb).Values.ToArray(),
                     insunits = (int)sideDb.Insunits,
                     paperWidth,
                     plotSizes, imageFiles,
@@ -1205,6 +1258,79 @@ namespace AutoCADCleanupTool
             return new { green, gray, hatches, frozen };
         }
 
+        // Only direct, inserted, loaded-by-design references. Dependent records
+        // belong to another DWG and must never be rebound by block name alone.
+        private static Dictionary<ObjectId,string> PlanLinks(Database db)
+        {
+            var links = new Dictionary<ObjectId,string>();
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var table = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                foreach (ObjectId id in table)
+                {
+                    var b = (BlockTableRecord)tr.GetObject(id, OpenMode.ForRead);
+                    if (!b.IsFromExternalReference || b.IsDependent || b.IsUnloaded || b.IsFromOverlayReference ||
+                        string.IsNullOrWhiteSpace(b.PathName) || b.GetBlockReferenceIds(true,false).Count == 0) continue;
+                    links[id] = b.PathName;
+                }
+                tr.Commit();
+            }
+            return links;
+        }
+
+        private static List<string> BindPlanLinks(Database db, SetupJobSpec spec, int shellEntities)
+        {
+            var warnings = new List<string>();
+            if (spec?.PlanDependencies == null) return warnings;
+            foreach (var link in PlanLinks(db))
+            {
+                if (link.Key.IsErased) continue;
+                var leaf = Path.GetFileName(link.Value);
+                if (!leaf.EndsWith(".dwg",StringComparison.OrdinalIgnoreCase)) leaf += ".dwg";
+                try
+                {
+                    if (shellEntities > 0 && !spec.ReverseShellLink &&
+                        string.Equals(leaf,Path.GetFileName(spec.FloorShell),StringComparison.OrdinalIgnoreCase))
+                    {
+                        // AddFloorShell has already copied the visible shell at its insert transform.
+                        db.DetachXref(link.Key);
+                        continue;
+                    }
+                    if (!spec.PlanDependencies.TryGetValue(link.Value, out var path) || !File.Exists(path))
+                    {
+                        warnings.Add("Missing or ambiguous nested Xref: " + leaf);
+                        continue;
+                    }
+                    using (var tr = db.TransactionManager.StartTransaction())
+                    {
+                        var record = (BlockTableRecord)tr.GetObject(link.Key,OpenMode.ForWrite);
+                        record.PathName = path;
+                        tr.Commit();
+                    }
+                    var ids = new ObjectIdCollection(new[] {link.Key});
+                    db.ReloadXrefs(ids);
+                    db.BindXrefs(ids,false);
+                    if (!link.Key.IsErased && PlanLinks(db).ContainsKey(link.Key))
+                        throw new InvalidOperationException("DWG remained external after binding. Check dependent drawings.");
+                }
+                catch (System.Exception ex)
+                {
+                    // Never publish a link to a transient workspace after a failed bind.
+                    if (!link.Key.IsErased)
+                    {
+                        using (var restore = db.TransactionManager.StartTransaction())
+                        {
+                            var record = (BlockTableRecord)restore.GetObject(link.Key,OpenMode.ForWrite);
+                            if (record.IsFromExternalReference) record.PathName = link.Value;
+                            restore.Commit();
+                        }
+                    }
+                    warnings.Add("Could not bind nested Xref " + leaf + ": " + ex.Message);
+                }
+            }
+            return warnings;
+        }
+
         private static object PrepSetupXref(Database db, CleanJob job)
         {
             if (string.IsNullOrWhiteSpace(job.Output))
@@ -1228,8 +1354,10 @@ namespace AutoCADCleanupTool
                 }
             }
             int shellEntities = AddFloorShell(db, job.Setup);
+            var nestedWarnings = BindPlanLinks(db, job.Setup, shellEntities);
             var wallBoxes = new List<double[]>();
             var equipment = new List<double[]>();
+            var detailHints = new List<double[]>();
             object backgroundStyle = null;
             var sketch = job.Setup?.RegionPreview == true ? new List<double[]>() : null;
             void Segment(Point3d a, Point3d b)
@@ -1266,6 +1394,25 @@ namespace AutoCADCleanupTool
                 {
                     var e=tr.GetObject(key,OpenMode.ForRead) as Entity;
                     if (e == null || !e.Visible || e is RasterImage) continue;
+                    // Only emit coordinates and hint type, never the drawing text.
+                    // Room tags can be on deliberately suppressed annotation layers.
+                    if (detailHints.Count < 2000)
+                    {
+                        var layerName = e.Layer.ToUpperInvariant().Split('|', '$').Last();
+                        var text = e is MText mt ? mt.Text : e is DBText dt ? dt.TextString : null;
+                        if (!string.IsNullOrWhiteSpace(text) &&
+                            (layerName == "EQUIP-TAG" || layerName.StartsWith("TAG-ROOM")))
+                        {
+                            var point = e is MText label ? label.Location : ((DBText)e).Position;
+                            if (layerName == "EQUIP-TAG")
+                                detailHints.Add(new[] {point.X,point.Y,1d});
+                            else if (Regex.IsMatch(text.Trim(),@"(?i)^(?:KITCHEN|COOKLINE|PREP|PIZZA PREP|DISHWASHING|DINING|BAR)$"))
+                                detailHints.Add(new[] {point.X,point.Y,2d});
+                        }
+                        else if (e is BlockReference outlet && layerName.StartsWith("A-ELEC") &&
+                                 outlet.Name.IndexOf("Receptacle",StringComparison.OrdinalIgnoreCase)>=0)
+                            detailHints.Add(new[] {outlet.Position.X,outlet.Position.Y,3d});
+                    }
                     if (sketch != null || e is BlockReference)
                     {
                         var layer = (LayerTableRecord)tr.GetObject(e.LayerId, OpenMode.ForRead);
@@ -1305,7 +1452,7 @@ namespace AutoCADCleanupTool
             }
 
             db.SaveAs(job.Output, DwgVersion.Current);
-            return new { insunits = (int)db.Insunits, modelExtents, planExtents, tenant, wallBoxes, equipment, sketch, shellEntities, suite, backgroundStyle };
+            return new { insunits = (int)db.Insunits, modelExtents, planExtents, tenant, wallBoxes, equipment, detailHints, sketch, shellEntities, suite, backgroundStyle, nestedWarnings };
         }
 
         // The Novi power file also contains other plans. Produce a standalone E2.1
@@ -1936,6 +2083,9 @@ namespace AutoCADCleanupTool
                                 var ev=spec.ExactViewport;
                                 var left=ev!=null ? ev.ViewTargetX+ev.ViewCenterX-ev.Width/(2*ev.CustomScale)
                                     : spec.RegionExtents?.MinX;
+                                var extra = spec.SecondViewport;
+                                if (extra != null && left.HasValue && extra.CustomScale > 0)
+                                    left = Math.Min(left.Value,extra.ViewTargetX+extra.ViewCenterX-extra.Width/(2*extra.CustomScale));
                                 if (bounds!=null && left.HasValue && bounds.MaxX>left.Value-120)
                                 {
                                     var delta=Matrix3d.Displacement(new Vector3d(left.Value-240-bounds.MaxX,0,0));
@@ -1970,6 +2120,21 @@ namespace AutoCADCleanupTool
                 stripLeft = spec.SheetNumberAnchor.X - .16;
             string vpLayer = string.IsNullOrWhiteSpace(spec.ViewportLayer) ? "E-VPORT" : spec.ViewportLayer;
 
+            var second = spec.SecondViewport;
+            if (second != null)
+            {
+                var first = spec.ExactViewport;
+                bool Fits(SetupViewportSpec v, double left, double right) =>
+                    v != null && v.Width > .5 && v.Height > .5 && v.CustomScale > 0 &&
+                    v.CenterX - v.Width/2 >= left && v.CenterX + v.Width/2 <= right &&
+                    v.CenterY - v.Height/2 >= 1.25 && v.CenterY + v.Height/2 <= sheetH-.55;
+                bool columns = spec.ColumnBreak > 0;
+                if (spec.PlanDivider > stripLeft-5.5 ||
+                    !Fits(first, .78, columns ? spec.ColumnBreak : spec.PlanDivider) ||
+                    !Fits(second, columns ? spec.ColumnBreak : .78, spec.PlanDivider) ||
+                    (!columns && second.CenterY-second.Height/2 < first.CenterY+first.Height/2+.9))
+                    throw new InvalidOperationException("Power viewport pair does not clear the sheet margins or title bars.");
+            }
             if (spec.ExactViewport != null && spec.ExactViewport.Width > 0.5 && spec.ExactViewport.Height > 0.5 && spec.ExactViewport.CustomScale > 0.0)
             {
                 var ev = spec.ExactViewport;
@@ -1986,6 +2151,14 @@ namespace AutoCADCleanupTool
                     ev.TwistAngle,
                     vpLayer
                 );
+                if (second != null)
+                {
+                    ViewportCreationHelper.CreateViewportExact(db, primaryLayoutName,
+                        new Point3d(second.CenterX, second.CenterY, 0), second.Width, second.Height,
+                        new Point3d(second.ViewTargetX, second.ViewTargetY, 0),
+                        new Point2d(second.ViewCenterX, second.ViewCenterY),
+                        second.ViewHeight, second.CustomScale, second.TwistAngle, vpLayer);
+                }
                 vpLeft = ev.CenterX - ev.Width / 2.0;
                 vpRight = ev.CenterX + ev.Width / 2.0;
                 vpBottom = ev.CenterY - ev.Height / 2.0;
@@ -2155,6 +2328,29 @@ namespace AutoCADCleanupTool
                 double divider = placeNotesSection ? Math.Min(stripLeft - 5.5, Math.Max(vpRight + .1, stripLeft - 7.6)) : stripLeft;
                 double notesBase = .55;
                 double ruleLeft = sheetW>=36 ? 1.55 : .78;
+                BlockReference secondBar = null;
+                double secondBase = 0;
+                if (second != null)
+                {
+                    if (!rightBars || notesTitleBar == null)
+                        throw new InvalidOperationException("Two plan views require the template plan and notes bars.");
+                    divider = spec.PlanDivider;
+                    secondBase = spec.ColumnBreak > 0 ? notesBase : second.CenterY-second.Height/2-.75;
+                    var mapping = new IdMapping();
+                    db.DeepCloneObjects(new ObjectIdCollection(new[] {planTitleBar.ObjectId}), ps.ObjectId, mapping, false);
+                    secondBar = (BlockReference)tr.GetObject(mapping[planTitleBar.ObjectId].Value, OpenMode.ForWrite);
+                    foreach (ObjectId id in secondBar.AttributeCollection)
+                    {
+                        var att = (AttributeReference)tr.GetObject(id, OpenMode.ForWrite);
+                        switch (att.Tag.ToUpperInvariant())
+                        {
+                            case "NO": att.TextString = "3"; break;
+                            case "SCALE2": att.TextString = ViewportCreationHelper.FormatScaleLabel(second.CustomScale, compact:true); break;
+                            case "DETAILTITLE": att.TextString = spec.SecondViewTitle; break;
+                        }
+                    }
+                    secondBar.TransformBy(Matrix3d.Displacement(new Point3d(divider,secondBase,0)-secondBar.Position));
+                }
                 if (rightBars)
                 {
                     // Anno-Title-R inserts at the lower RIGHT corner. XTITLE lines
@@ -2169,6 +2365,16 @@ namespace AutoCADCleanupTool
                             line.Layer = "XTITLE";
                             ps.AppendEntity(line);
                             tr.AddNewlyCreatedDBObject(line, true);
+                        }
+                    }
+                    if (second != null)
+                    {
+                        if (spec.ColumnBreak > 0)
+                            Rule(spec.ColumnBreak, notesBase, spec.ColumnBreak, sheetH-.55);
+                        else
+                        {
+                            Rule(ruleLeft, secondBase, divider, secondBase);
+                            Rule(ruleLeft, secondBase+.5, divider, secondBase+.5);
                         }
                     }
                     Rule(ruleLeft, baselineY, divider, baselineY);
@@ -2273,7 +2479,7 @@ namespace AutoCADCleanupTool
                     }
 
                     Point3d? targetPos = null;
-                    if (rightBars || clampNoViewportBars) targetPos = new Point3d(divider, baselineY, 0);
+                    if (rightBars || clampNoViewportBars) targetPos = new Point3d(spec.ColumnBreak > 0 ? spec.ColumnBreak : divider, baselineY, 0);
                     else if (spec.ViewTitlePosition != null)
                     {
                         targetPos = new Point3d(spec.ViewTitlePosition.X, spec.ViewTitlePosition.Y, 0.0);
@@ -2297,7 +2503,7 @@ namespace AutoCADCleanupTool
                 }
 
                 var placedBars = new List<object>();
-                foreach (var bar in new[] { notesTitleBar, planTitleBar })
+                foreach (var bar in new[] { notesTitleBar, planTitleBar, secondBar })
                 {
                     if (bar == null || bar.IsErased) continue;
                     string bNo = "", bTitle = "", bScale = "";
@@ -2327,6 +2533,7 @@ namespace AutoCADCleanupTool
                     layout = primaryLayoutName,
                     attachedXrefs,
                     viewportCreated,
+                    viewportCount = second != null ? 2 : viewportCreated ? 1 : 0,
                     scaleLabel = appliedScaleLabel,
                     customScale = appliedCustomScale,
                     sheetNoUpdated,

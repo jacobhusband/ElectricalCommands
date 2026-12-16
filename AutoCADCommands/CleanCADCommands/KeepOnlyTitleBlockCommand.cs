@@ -19,9 +19,15 @@ namespace AutoCADCleanupTool
         {
             Document doc = Application.DocumentManager.MdiActiveDocument;
             if (doc == null) return;
+            TryKeepTitleBlock(doc, prepareForCleanup: false);
+        }
+
+        internal static bool TryKeepTitleBlock(Document doc, bool prepareForCleanup)
+        {
             Database db = doc.Database;
             Editor ed = doc.Editor;
 
+            using var originalSpace = new Acies.AutoCAD.Shared.DrawingSpace(doc);
             SwitchToModelSpaceViewSafe(db, ed);
 
             bool usedSavedBoundary =
@@ -54,7 +60,7 @@ namespace AutoCADCleanupTool
                 if (ppr.Status != PromptStatus.OK)
                 {
                     ed.WriteMessage("\nCommand cancelled.");
-                    return;
+                    return false;
                 }
 
                 Point3d corner1 = ppr.Value;
@@ -69,7 +75,7 @@ namespace AutoCADCleanupTool
                 if (pcr.Status != PromptStatus.OK)
                 {
                     ed.WriteMessage("\nCommand cancelled.");
-                    return;
+                    return false;
                 }
 
                 Point3d corner2 = pcr.Value;
@@ -77,6 +83,11 @@ namespace AutoCADCleanupTool
                 double minY = Math.Min(corner1.Y, corner2.Y);
                 double maxX = Math.Max(corner1.X, corner2.X);
                 double maxY = Math.Max(corner1.Y, corner2.Y);
+                if (minX == maxX || minY == maxY)
+                {
+                    ed.WriteMessage("\nThe title block boundary needs both width and height.");
+                    return false;
+                }
 
                 SimplerCommands._lastFoundTitleBlockPoly = new[]
                 {
@@ -102,11 +113,28 @@ namespace AutoCADCleanupTool
                 }
             }
 
+            // Wait for a valid boundary before changing any drawing geometry.
+            using var originalLayers = prepareForCleanup ? new TemporaryLayerAccess(db) : null;
+            if (prepareForCleanup)
+            {
+                SimplerCommands.EnsureAllLayersVisibleAndUnlocked(db, ed);
+                SimplerCommands.ExplodeAllBlockReferences();
+                ZoomToTitleBlock(ed, SimplerCommands._lastFoundTitleBlockPoly);
+            }
+
+            var modelSpaceId = SymbolUtilityServices.GetBlockModelSpaceId(db);
             HashSet<ObjectId> keepIds = null;
             try
             {
                 // 3. Define the selection polygon from the stored points
                 var polyColl = new Point3dCollection(SimplerCommands._lastFoundTitleBlockPoly);
+
+                ShrinkOutsideMTextsBeforePrune(
+                    db,
+                    modelSpaceId,
+                    origin => PointInPolygonXY(origin, polyColl),
+                    ext => ExtentsIntersectsPolygonXY(ext, polyColl),
+                    ed);
 
                 // 4. Select all entities within the defined polygon
                 var selRes = ed.SelectCrossingPolygon(polyColl);
@@ -130,7 +158,7 @@ namespace AutoCADCleanupTool
                     else
                     {
                         ed.WriteMessage("\nOperation cancelled.");
-                        return;
+                        return false;
                     }
                 }
                 else
@@ -141,22 +169,25 @@ namespace AutoCADCleanupTool
             catch (System.Exception ex)
             {
                 ed.WriteMessage($"\nError during selection: {ex.Message}\n{ex.StackTrace}");
-                return;
+                return false;
             }
 
             if (keepIds == null)
             {
-                return; // Should not be reached due to logic above, but here as a safeguard
+                return false;
             }
 
             try
             {
-                var modelSpaceId = SymbolUtilityServices.GetBlockModelSpaceId(db);
-                EraseEntitiesExcept(db, ed, modelSpaceId, keepIds);
+                // Propagate erase failures so manual cleanup cannot continue into XREF removal.
+                EraseEntitiesExcept(db, ed, modelSpaceId, keepIds, regenerateView: !prepareForCleanup);
+                if (prepareForCleanup) ed.Regen();
+                return true;
             }
             catch (System.Exception ex)
             {
                 ed.WriteMessage($"\nFailed to prune model space: {ex.Message}");
+                return false;
             }
         }
 

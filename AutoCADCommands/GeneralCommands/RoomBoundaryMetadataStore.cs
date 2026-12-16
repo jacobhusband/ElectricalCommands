@@ -5,8 +5,8 @@ using System;
 namespace ElectricalCommands
 {
   /// <summary>
-  /// Stores invisible room data directly on each source polyline so the data
-  /// follows the entity when it is moved or copied within AutoCAD.
+  /// Stores room data on legacy polylines and managed block references so the
+  /// names and groups follow copied rooms, including copies into other drawings.
   /// </summary>
   internal static class RoomBoundaryMetadataStore
   {
@@ -24,7 +24,7 @@ namespace ElectricalCommands
     }
 
     internal static bool TryRead(
-      Polyline polyline,
+      Entity polyline,
       Transaction transaction,
       out RoomMetadata metadata)
     {
@@ -98,7 +98,7 @@ namespace ElectricalCommands
     }
 
     internal static void Write(
-      Polyline polyline,
+      Entity polyline,
       Transaction transaction,
       RoomMetadata metadata)
     {
@@ -177,7 +177,7 @@ namespace ElectricalCommands
     }
 
     internal static void Remove(
-      Polyline polyline,
+      Entity polyline,
       Transaction transaction)
     {
       if (polyline == null ||

@@ -757,6 +757,7 @@ namespace AutoCADCleanupTool
             var db = doc.Database;
             var ed = doc.Editor;
 
+            if (!BeginEmbedding(doc, DetachHandlersForXrefs)) return;
             ed.WriteMessage("\n--- Starting EMBEDIMAGES ---");
 
             _pendingXref.Clear();
@@ -772,16 +773,9 @@ namespace AutoCADCleanupTool
             }
             catch { /* Ignore temp clean errors */ }
 
-            ObjectId originalClayer = db.Clayer;
-            Matrix3d originalUcs = ed.CurrentUserCoordinateSystem;
-            string originalLayout = LayoutManager.Current.CurrentLayout;
-
             try
             {
-                ed.CurrentUserCoordinateSystem = Matrix3d.Identity;
-
                 bool preserveLayerStates = CleanupCommands.StrictTitleBlockProtectionActive;
-                if (_savedClayer.IsNull) _savedClayer = originalClayer;
                 EnsureSafeCurrentLayerForEmbedding(db, ed, preserveLayerStates);
 
                 RemoveInvalidRasterImages(db, ed);
@@ -849,7 +843,11 @@ namespace AutoCADCleanupTool
             catch (System.Exception ex)
             {
                 ed.WriteMessage($"\n[!] Error: {ex.Message}");
-                FinishEmbeddingRun(doc, ed, db); // Ensure cleanup happens even on crash
+                _isEmbeddingProcessActive = false;
+            }
+            finally
+            {
+                if (!_isEmbeddingProcessActive && !_embeddingCleanupQueued) EndEmbedding(doc);
             }
         }
 
@@ -1263,6 +1261,8 @@ namespace AutoCADCleanupTool
             db.ObjectAppended += Db_ObjectAppended;
             doc.CommandWillStart += Doc_CommandWillStart_Xref;
             doc.CommandEnded += Doc_CommandEnded_Xref;
+            doc.CommandCancelled += PasteInterrupted;
+            doc.CommandFailed += PasteInterrupted;
             _handlersAttached = true;
         }
 
@@ -1272,10 +1272,12 @@ namespace AutoCADCleanupTool
             try { db.ObjectAppended -= Db_ObjectAppended; } catch { }
             try { doc.CommandWillStart -= Doc_CommandWillStart_Xref; } catch { }
             try { doc.CommandEnded -= Doc_CommandEnded_Xref; } catch { }
+            doc.CommandCancelled -= PasteInterrupted;
+            doc.CommandFailed -= PasteInterrupted;
 
             if (_pastePointHandlerAttached)
             {
-                try { AutoCADApp.Idle -= Application_OnIdleSendPastePoint; } catch { }
+                try { AutoCADApp.Idle -= Application_OnIdleSendPastePoint_Xref; } catch { }
                 _pastePointHandlerAttached = false;
             }
 
@@ -1310,9 +1312,7 @@ namespace AutoCADCleanupTool
                 if (doc == null || placement == null) return;
                 if (!string.Equals(doc.CommandInProgress, "PASTECLIP", StringComparison.OrdinalIgnoreCase)) return;
 
-                string x = placement.Pos.X.ToString("G17", System.Globalization.CultureInfo.InvariantCulture);
-                string y = placement.Pos.Y.ToString("G17", System.Globalization.CultureInfo.InvariantCulture);
-                doc.SendStringToExecute($"{x},{y}\n", true, false, false);
+                SendPastePoint(doc, placement.Pos);
             }
             finally
             {
@@ -1322,13 +1322,11 @@ namespace AutoCADCleanupTool
 
         private static void Doc_CommandEnded_Xref(object sender, CommandEventArgs e)
         {
-            if (!_isEmbeddingProcessActive ||
-                !string.Equals(e.GlobalCommandName, "PASTECLIP", StringComparison.OrdinalIgnoreCase))
-                return;
+            HandlePasteEnded(e, ProcessPastedImage);
+        }
 
-            var doc = AutoCADApp.DocumentManager.MdiActiveDocument;
-            if (doc == null) return;
-
+        private static void ProcessPastedImage(Document doc)
+        {
             var db = doc.Database;
             var ed = doc.Editor;
 
@@ -1390,7 +1388,7 @@ namespace AutoCADCleanupTool
                 {
                     try
                     {
-                        var originalEnt = tr.GetObject(target.OriginalEntityId, OpenMode.ForWrite, false) as Entity;
+                        var originalEnt = tr.GetObject(target.OriginalEntityId, OpenMode.ForWrite, false, true) as Entity;
                         if (originalEnt != null)
                         {
                             if (originalEnt is RasterImage imgEnt && !imgEnt.ImageDefId.IsNull)

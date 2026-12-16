@@ -3,7 +3,7 @@
     "TEXTCOUNT": "Counts selected TEXT, MTEXT, and ATTRIB values, groups identical strings, reports totals, and exports a timestamped text report.",
     "TEXTSELECT": "Filters a mixed selection so only TEXT and MTEXT objects remain selected.",
     "TEXTREPLACE": "Replaces the content of selected TEXT and MTEXT objects with a new user-specified value.",
-    "TEXTINCREMENT": "Renumbers selected TEXT and MTEXT objects using a prefix, start/end range, and odd/even filtering.",
+    "TEXTINCREMENT": "Renumbers selected TEXT and MTEXT objects using a prefix and start number, automatically detecting odd/even parity and incrementing upward from a clicked reference point.",
     "TEXTADD": "Adds a specified integer value to numbers found inside selected TEXT and MTEXT objects.",
     "CIRCUITREMAP": "Remaps a run of panel circuits (e.g. DP-16 to DP-36 evens to DP2-2 to DP2-22) in every TEXT, MTEXT, attribute, and multileader label in the drawing or a selection, with a count preview and confirmation."
   },

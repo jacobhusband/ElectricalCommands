@@ -15,6 +15,52 @@ namespace AutoCADCleanupTool
     {
         internal static Point3d[] _lastFoundTitleBlockPoly = null;
 
+        [CommandMethod("CLEANTBLK", CommandFlags.Modal)]
+        public static void RunCleanTitleBlock()
+        {
+            var doc = Application.DocumentManager.MdiActiveDocument;
+            if (doc == null) return;
+            if (_embeddingDocument != null)
+            {
+                doc.Editor.WriteMessage("\nWait for the current embedding command to finish.");
+                return;
+            }
+
+            try
+            {
+                CleanupCommands.ResetStrictTitleBlockProtection();
+                _lastFoundTitleBlockPoly = null;
+                if (!CleanupCommands.TryKeepTitleBlock(doc, prepareForCleanup: true)) return;
+
+                // Use the same embedding pipeline, including its no-images completion path.
+                _chainFinalizeAfterEmbed = true;
+                EmbedImages();
+            }
+            catch (System.Exception ex)
+            {
+                _chainFinalizeAfterEmbed = false;
+                doc.Editor.WriteMessage($"\nCLEANTBLK failed: {ex.Message}");
+            }
+        }
+
+        private static void FinalizeManualTitleBlock()
+        {
+            CleanupCommands.SkipBindDuringFinalize = true;
+            CleanupCommands.ForceDetachOriginalXrefs = true;
+            CleanupCommands.RunFinalizeStagesSynchronously = true;
+            try
+            {
+                CleanupCommands.FinalizeDrawingCommand();
+                if (!CleanupCommands.FinalizeStageFailed) RemoveRemainingXrefs();
+            }
+            finally
+            {
+                CleanupCommands.SkipBindDuringFinalize = false;
+                CleanupCommands.ForceDetachOriginalXrefs = false;
+                CleanupCommands.RunFinalizeStagesSynchronously = false;
+            }
+        }
+
         [CommandMethod("ZOOMTOLASTTB", CommandFlags.Modal)]
         public static void ZoomToLastTitleBlock()
         {
@@ -22,6 +68,12 @@ namespace AutoCADCleanupTool
             if (doc == null) return;
             var ed = doc.Editor;
             var db = doc.Database;
+
+            if (_lastFoundTitleBlockPoly == null || _lastFoundTitleBlockPoly.Length == 0)
+            {
+                ed.WriteMessage("\nNo title block geometry was stored to zoom to.");
+                return;
+            }
 
             try
             {
@@ -61,16 +113,8 @@ namespace AutoCADCleanupTool
                 ed.WriteMessage($"\nCould not activate Paper Space: {ex.Message}");
             }
 
-            if (_lastFoundTitleBlockPoly != null && _lastFoundTitleBlockPoly.Length > 0)
-            {
-                ed.WriteMessage("\nZooming to the title block found at the start of the workflow...");
-                // Use the public zoom helper from the CleanupCommands class
-                CleanupCommands.ZoomToTitleBlock(ed, _lastFoundTitleBlockPoly);
-            }
-            else
-            {
-                ed.WriteMessage("\nNo title block geometry was stored to zoom to.");
-            }
+            ed.WriteMessage("\nZooming to the title block found at the start of the workflow...");
+            CleanupCommands.ZoomToTitleBlock(ed, _lastFoundTitleBlockPoly);
             _lastFoundTitleBlockPoly = null; // Clean up the static variable
         }
     }

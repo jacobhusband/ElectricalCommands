@@ -31,8 +31,14 @@ class CommandCatalogTests(unittest.TestCase):
         self.assertTrue({"CLEANCAD2", "ACIESCLEANJOB", "LIGHTPLANSCAN", "LIGHTPLANAPPLY",
                          "CSCHEDLOAD", "CSCHEDPLACE", "CSCHEDUPDATE"}.issubset(required))
 
+    def test_manual_and_batch_titleblock_commands_are_separate(self):
+        self.assertIn("CLEANTBLK", self.switchable)
+        self.assertNotIn("CLEANTBLK", self.catalog["alwaysOn"])
+        self.assertIn("CLEANTBLK2", self.catalog["alwaysOn"])
+        self.assertNotIn("CLEANTBLK2", self.switchable)
+
     def test_removed_aliases_and_features_are_not_advertised(self):
-        retired = {"TA", "TN", "TI", "SS", "SPL", "SPS", "SPN", "CLEANCAD", "CLEANTBLK",
+        retired = {"TA", "TN", "TI", "SS", "SPL", "SPS", "SPN", "CLEANCAD",
                    "ADDNOTE", "ETAGOCR", "QUICKXREF", "RC", "RTCAPTURE", "RTPLACE",
                    "SUMTEXT", "SWITCHCIRCUIT", "KN-LSP", "LPSCAN", "LPAPPLY"}
         self.assertFalse(retired & (self.switchable | set(self.catalog["alwaysOn"])))

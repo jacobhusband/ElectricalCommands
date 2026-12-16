@@ -192,7 +192,6 @@ namespace ElectricalCommands
         return false;
       }
       string ratioScale = FormatRatio(scaleDenom);
-      TrySetCannoscale(ratioScale);
       ed.WriteMessage($"\nUsing viewport scale: {ratioScale} (BR scale factor: {scaleDenom})");
       return true;
     }

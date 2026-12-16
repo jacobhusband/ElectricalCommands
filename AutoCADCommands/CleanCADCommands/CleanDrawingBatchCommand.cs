@@ -32,6 +32,7 @@ namespace AutoCADCleanupTool
             public double Height { get; set; }
             public string[] Layouts { get; set; }
             public bool FreezeRevisionLayers { get; set; }
+            public bool VerifyReopen { get; set; }
             public SetupJobSpec Setup { get; set; }
         }
 
@@ -83,8 +84,16 @@ namespace AutoCADCleanupTool
                     var db = Application.DocumentManager.MdiActiveDocument.Database;
                     if (string.IsNullOrWhiteSpace(job.Output) || File.Exists(job.Output))
                         throw new InvalidOperationException("Proxy removal requires a new output DWG.");
-                    details = StripProxies(db);
+                    var removed = StripProxies(db);
                     db.SaveAs(job.Output, DwgVersion.Current);
+                    if (job.VerifyReopen)
+                    {
+                        var reopenedCounts = VerifyReopenedDatabase(job.Output, CountProxies);
+                        if (JsonConvert.SerializeObject(reopenedCounts) != JsonConvert.SerializeObject(new { proxyEntities = 0, proxyObjects = 0 }))
+                            throw new InvalidOperationException("Proxy objects remained after saving and reopening: " + job.Output);
+                        details = new { removed, reopenVerified = true };
+                    }
+                    else details = removed;
                 }
                 else if (job.Operation == "verify-proxies")
                     details = CountProxies(Application.DocumentManager.MdiActiveDocument.Database);
@@ -97,8 +106,20 @@ namespace AutoCADCleanupTool
                             throw new InvalidOperationException("Media output must be a new DWG path.");
                         EmbedHeadlessMedia(db, Path.GetDirectoryName(job.ResultPath), job.MissingMedia);
                     }
-                    details = VerifyLocalMedia(db);
-                    if (job.Operation == "embed-media") db.SaveAs(job.Output, DwgVersion.Current);
+                    var mediaValidation = VerifyLocalMedia(db);
+                    if (job.Operation == "embed-media")
+                    {
+                        db.SaveAs(job.Output, DwgVersion.Current);
+                        if (job.VerifyReopen)
+                        {
+                            var reopenedValidation = VerifyReopenedDatabase(job.Output, VerifyLocalMedia);
+                            if (JsonConvert.SerializeObject(reopenedValidation) != JsonConvert.SerializeObject(mediaValidation))
+                                throw new InvalidOperationException("Embedded content changed after saving and reopening: " + job.Output);
+                            details = new { validation = reopenedValidation, reopenVerified = true };
+                        }
+                        else details = mediaValidation;
+                    }
+                    else details = mediaValidation;
                 }
                 else
                 {
@@ -121,14 +142,23 @@ namespace AutoCADCleanupTool
                         if (!HeadlessSheetSucceeded) throw new InvalidOperationException("CLEANCAD2 did not complete. See worker log.");
                     }
                     else if (job.Operation != "verify") throw new InvalidOperationException("Unknown operation.");
-                    var validation = VerifyCleanDatabase(db, job.Operation == "titleblock");
-                    details = embedding == null ? validation : new { embedding, validation };
+                    bool isTitleblock = job.Operation == "titleblock";
+                    var validation = VerifyCleanDatabase(db, isTitleblock);
                     if (job.Operation != "verify")
                     {
                         if (string.Equals(Path.GetFullPath(job.Output), Path.GetFullPath(db.Filename), StringComparison.OrdinalIgnoreCase))
                             throw new InvalidOperationException("Output must differ from worker input.");
                         db.SaveAs(job.Output, DwgVersion.Current);
+                        if (job.VerifyReopen && (job.Operation == "titleblock" || job.Operation == "sheet"))
+                        {
+                            var reopenedValidation = VerifyReopenedDatabase(job.Output, reopened => VerifyCleanDatabase(reopened, isTitleblock));
+                            if (JsonConvert.SerializeObject(reopenedValidation) != JsonConvert.SerializeObject(validation))
+                                throw new InvalidOperationException("Entity counts changed after saving and reopening: " + job.Output);
+                            details = new { validation = reopenedValidation, reopenVerified = true };
+                        }
+                        else details = embedding == null ? validation : new { embedding, validation };
                     }
+                    else details = validation;
                 }
                 File.WriteAllText(job.ResultPath, JsonConvert.SerializeObject(new { success = true, details }, Formatting.Indented));
             }
@@ -142,6 +172,16 @@ namespace AutoCADCleanupTool
             {
                 TitleBlockXrefResolver.ConfirmedBatchPath = null;
                 TitleBlockXrefResolver.ConfirmedBatchBoundary = null;
+            }
+        }
+
+        private static object VerifyReopenedDatabase(string path, Func<Database, object> inspector)
+        {
+            using (var reopened = new Database(false, true))
+            {
+                reopened.ReadDwgFile(path, FileOpenMode.OpenForReadAndAllShare, false, null);
+                reopened.CloseInput(true);
+                return inspector(reopened);
             }
         }
 
@@ -467,6 +507,11 @@ namespace AutoCADCleanupTool
             var keep = new HashSet<ObjectId>();
             var polygon = new Point3dCollection(new[] { Point3d.Origin, new Point3d(width, 0, 0), new Point3d(width, height, 0), new Point3d(0, height, 0) });
             ObjectId spaceId = SymbolUtilityServices.GetBlockModelSpaceId(db);
+            ShrinkOutsideMTextsBeforePrune(
+                db,
+                spaceId,
+                origin => PointInPolygonXY(origin, polygon),
+                ext => ExtentsIntersectsPolygonXY(ext, polygon));
             using (var tr = db.TransactionManager.StartTransaction())
             {
                 var space = (BlockTableRecord)tr.GetObject(spaceId, OpenMode.ForRead);

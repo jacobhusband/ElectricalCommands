@@ -99,31 +99,15 @@ namespace AutoCADCleanupTool
                 }
                 tr.Commit();
             }
-            string layout = LayoutManager.Current.CurrentLayout;
+            var originalSpace = new Acies.AutoCAD.Shared.DrawingSpace(doc);
             var ucs = ed.CurrentUserCoordinateSystem;
-            var settings = new Dictionary<string, object>();
-            // Conversion needs every layer editable, but the saved sheet must plot as before:
-            // layers that were frozen, off or locked go back to that state afterwards.
-            ObjectId currentLayer = db.Clayer;
-            var layerStates = new Dictionary<ObjectId, Tuple<bool, bool, bool>>();
-            using (var tr = db.TransactionManager.StartTransaction())
-            {
-                foreach (ObjectId layerId in (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead))
-                {
-                    var layer = (LayerTableRecord)tr.GetObject(layerId, OpenMode.ForRead);
-                    layerStates[layerId] = Tuple.Create(layer.IsFrozen, layer.IsOff, layer.IsLocked);
-                }
-                tr.Commit();
-            }
             try
             {
-                foreach (string name in new[] { "FILEDIA", "PDFIMPORTFILTER", "PDFIMPORTMODE", "PDFIMPORTLAYERS", "PDFIMPORTIMAGEPATH" })
-                    settings[name] = Application.GetSystemVariable(name);
-                Application.SetSystemVariable("FILEDIA", 0);
-                Application.SetSystemVariable("PDFIMPORTFILTER", 0); // Never silently omit image content.
-                Application.SetSystemVariable("PDFIMPORTMODE", 7); // One block, lineweights and joined paths; opaque solids.
-                Application.SetSystemVariable("PDFIMPORTLAYERS", 2);
-                Application.SetSystemVariable("PDFIMPORTIMAGEPATH", workspace);
+                using var originalLayers = new TemporaryLayerAccess(db);
+                using var filter = new TemporarySystemVariable("PDFIMPORTFILTER", 0); // Include image content.
+                using var mode = new TemporarySystemVariable("PDFIMPORTMODE", 7); // One block, lineweights and joined paths.
+                using var layers = new TemporarySystemVariable("PDFIMPORTLAYERS", 2);
+                using var imagePath = new TemporarySystemVariable("PDFIMPORTIMAGEPATH", workspace);
                 ed.CurrentUserCoordinateSystem = Matrix3d.Identity;
                 EnsureAllLayersVisibleAndUnlocked(db, ed);
                 foreach (ObjectId id in ids)
@@ -172,21 +156,7 @@ namespace AutoCADCleanupTool
             }
             finally
             {
-                foreach (var setting in settings) Application.SetSystemVariable(setting.Key, setting.Value);
-                db.Clayer = currentLayer;
-                using (var tr = db.TransactionManager.StartTransaction())
-                {
-                    foreach (var state in layerStates)
-                    {
-                        if (state.Key.IsErased) continue;
-                        var layer = (LayerTableRecord)tr.GetObject(state.Key, OpenMode.ForWrite);
-                        if (layer.IsFrozen != state.Value.Item1) layer.IsFrozen = state.Value.Item1;
-                        if (layer.IsOff != state.Value.Item2) layer.IsOff = state.Value.Item2;
-                        if (layer.IsLocked != state.Value.Item3) layer.IsLocked = state.Value.Item3;
-                    }
-                    tr.Commit();
-                }
-                LayoutManager.Current.CurrentLayout = layout;
+                originalSpace.Dispose();
                 ed.CurrentUserCoordinateSystem = ucs;
             }
         }

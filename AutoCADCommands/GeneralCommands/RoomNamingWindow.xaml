@@ -38,7 +38,7 @@
       <TextBlock Margin="0,4,0,0"
                  Foreground="#52606D"
                  TextWrapping="Wrap"
-                 Text="Open and closed polylines are included. Select a row to highlight it in AutoCAD, then replace every placeholder with the correct room name and number. Put polylines in groups (such as INTERIOR and EXTERIOR) to total their area and perimeter separately."/>
+                 Text="Open and closed polylines are included. Save with the default room names now, or select a row to highlight it in AutoCAD and edit its name and number. You can return later to rename any room. Put polylines in groups (such as INTERIOR and EXTERIOR) to total their area and perimeter separately."/>
     </StackPanel>
 
     <Grid Grid.Row="1" Margin="0,0,0,10">
@@ -73,7 +73,7 @@
               Content="Remove Selected"
               Click="RemoveSelected_Click"
               MinWidth="115"
-              ToolTip="Remove selected polyline(s) from the room list (Delete key)"/>
+              ToolTip="On save, remove the room label and restore its boundary as a plain polyline (Delete key)"/>
     </Grid>
 
     <Border Grid.Row="2"
@@ -257,7 +257,7 @@
                    Margin="0,3,0,0"
                    Foreground="#52606D"
                    TextWrapping="Wrap"
-                   Text="Previously saved names are preloaded from the polyline metadata. Double-click a Room Name cell to edit it."/>
+                   Text="Saved names are preloaded from room blocks or legacy polylines. Double-click a Room Name cell to edit it."/>
       </StackPanel>
     </Border>
 
@@ -274,7 +274,7 @@
                  VerticalAlignment="Center"
                  Foreground="#7B8794"
                  TextWrapping="Wrap"
-                 Text="The base point will be requested after this review. No drawing text will be created."/>
+                 Text="The base point will be requested after this review. Save creates centered room labels in locked blocks."/>
       <Button Grid.Column="1"
               x:Name="BasePointButton"
               Content="Set Base Point"
@@ -296,7 +296,7 @@
               MinWidth="86"
               Margin="8,0,0,0"/>
       <Button Grid.Column="4"
-              Content="Save Room Names"
+              Content="Save Room Labels"
               Click="Save_Click"
               IsDefault="True"
               MinWidth="138"
